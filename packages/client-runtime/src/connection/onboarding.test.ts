@@ -93,6 +93,9 @@ function layerPairingHttp(
           },
           serverVersion: "0.0.0-test",
           orchestrationProtocolVersion: options?.protocolVersion ?? ORCHESTRATION_PROTOCOL_VERSION,
+          updatePolicy: options?.selfUpdate
+            ? { distribution: "t3", serverUpdate: "supported", desktopUpdate: "supported" }
+            : undefined,
           capabilities: {
             repositoryIdentity: true,
             ...(options?.selfUpdate === true ? { serverSelfUpdate: "boot-service" } : {}),

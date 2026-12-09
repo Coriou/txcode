@@ -49,6 +49,7 @@ import {
   useServerConfigs,
 } from "../state/entities";
 import { useEnvironmentIdentities } from "../state/environments";
+import { useShellStreamLive } from "../state/shell";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -65,6 +66,7 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
 });
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/environments", { spy: true });
+vi.mock("../state/shell", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
@@ -564,6 +566,12 @@ describe("sidebar thread card layout", () => {
   // Heights per thread state, in the order above, including the li's py-0.5.
   it.each([
     { name: "default", layout: {}, heights: [82, 82, 82, 82, 82] },
+    {
+      name: "default, disconnected environment",
+      layout: {},
+      streamDetached: true,
+      heights: [82, 82, 82, 82, 82],
+    },
     // Heights are measured back at the 16px default, so the card must scale with its contents.
     {
       name: "default, 20px interface font",
@@ -772,6 +780,9 @@ describe("sidebar thread card layout", () => {
     const scale = ("fontSize" in row ? row.fontSize : 16) / 16;
     await using _viewport = await useDesktopViewport();
     using stack = new DisposableStack();
+    const streamLive = !("streamDetached" in row && row.streamDetached);
+    vi.mocked(useShellStreamLive).mockReturnValue(streamLive);
+    stack.defer(() => vi.mocked(useShellStreamLive).mockRestore());
     const root = document.documentElement;
     const previousFontSize = root.style.fontSize;
     root.style.fontSize = `${16 * scale}px`;
@@ -951,7 +962,9 @@ describe("sidebar thread card layout", () => {
         const walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
         let working: Node | null = null;
         while (working === null && walker.nextNode()) {
-          if (walker.currentNode.textContent === "Working") working = walker.currentNode;
+          if (walker.currentNode.textContent === (streamLive ? "Working" : "Reconnecting")) {
+            working = walker.currentNode;
+          }
         }
         const lines = [...card.children];
         const statusLine = lines.findIndex((line) => line.contains(working));
