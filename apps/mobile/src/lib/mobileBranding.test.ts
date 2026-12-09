@@ -12,8 +12,8 @@ describe("resolveMobileStageLabel", () => {
   it.each([
     ["development", "Dev"],
     ["preview", "Nightly"],
-    ["production", "Beta"],
-    [undefined, "Beta"],
+    ["production", null],
+    [undefined, null],
   ])("maps %s builds to %s", (appVariant, expected) => {
     expect(resolveMobileStageLabel(appVariant)).toBe(expected);
   });

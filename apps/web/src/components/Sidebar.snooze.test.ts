@@ -16,6 +16,10 @@ const MINUTE_MS = 60_000;
 describe("resolveSnoozePresets", () => {
   it("formats every preset with the user's timestamp format", () => {
     for (const preset of resolveSnoozePresets(now, "24-hour", environmentId)) {
+      if (preset.id === "indefinite") {
+        expect(preset.whenLabel).toBe("");
+        continue;
+      }
       expect(preset.whenLabel.endsWith(formatShortTimestamp(preset.snoozedUntil, "24-hour"))).toBe(
         true,
       );

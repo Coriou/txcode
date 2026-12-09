@@ -13,9 +13,6 @@ const files = new Set([
     "android-icon-foreground.png",
     "android-icon-background-dev.png",
     "android-icon-background-nightly.png",
-    "android-splash-icon-dev.png",
-    "android-splash-icon-nightly.png",
-    "android-splash-icon-prod.png",
     "android-icon-mark.png",
     "android-notification-icon.png",
   ].map((name) => `apps/mobile/assets/${name}`),
@@ -47,21 +44,19 @@ for (const path of files) {
   } else {
     const expected = path.includes("notification")
       ? 96
-      : path.includes("android-splash")
-        ? 1152
-        : path.includes("android-")
-          ? 432
-          : path.includes("16x16")
-            ? 16
-            : path.includes("32x32")
-              ? 32
-              : path.includes("apple-touch")
-                ? 180
-                : path.includes("192x192")
-                  ? 192
-                  : path.includes("512x512")
-                    ? 512
-                    : 1024;
+      : path.includes("android-")
+        ? 432
+        : path.includes("16x16")
+          ? 16
+          : path.includes("32x32")
+            ? 32
+            : path.includes("apple-touch")
+              ? 180
+              : path.includes("192x192")
+                ? 192
+                : path.includes("512x512")
+                  ? 512
+                  : 1024;
     const image = sharp(contents);
     const metadata = await image.metadata();
     if (metadata.width !== expected || metadata.height !== expected) {

@@ -114,6 +114,7 @@ it.layer(OmpTextGenerationTestLayer)("OmpTextGeneration", (it) => {
 
       const error = yield* textGeneration
         .generateReviewGuide({
+          projectCwd: process.cwd(),
           cwd: process.cwd(),
           number: 1,
           title: "Review me",

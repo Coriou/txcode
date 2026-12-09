@@ -1,10 +1,11 @@
 import {
   OrchestrationDispatchCommandError,
-  OrchestrationV2GetThreadProjectionError,
+  OrchestrationV2ThreadLaunchError,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 const isOrchestrationDispatchCommandError = Schema.is(OrchestrationDispatchCommandError);
+const isOrchestrationV2ThreadLaunchError = Schema.is(OrchestrationV2ThreadLaunchError);
 
 export function wasBootstrapThreadDeleted(error: unknown): boolean {
   return (
@@ -18,11 +19,6 @@ export function wasBootstrapThreadNotCreated(error: unknown): boolean {
   );
 }
 
-const isOrchestrationV2GetThreadProjectionError = Schema.is(
-  OrchestrationV2GetThreadProjectionError,
-);
-
-/** Fork: only a server-confirmed projection miss terminates a thread subscription. */
-export function wasSubscribeThreadNotFound(error: unknown): boolean {
-  return isOrchestrationV2GetThreadProjectionError(error) && error.reason === "not-found";
+export function wasLaunchThreadIdTaken(error: unknown): boolean {
+  return isOrchestrationV2ThreadLaunchError(error) && error.threadIdTaken === true;
 }

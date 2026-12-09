@@ -470,16 +470,17 @@ describe("ompUsageReader transcripts", () => {
     );
     const parsed = (await readTranscriptRecords(path, ompUsageFormat))!;
     const stat = await NodeFSP.stat(path);
+    const parse = (chunks: Iterable<string>) => JSON.parse([...chunks].join(""));
     const old = {
       provider: "omp" as const,
       size: stat.size,
       mtimeMs: stat.mtimeMs,
       records: scan([session("parent"), assistant({ id: "a1" })]).records,
       tailRecords: [],
-      malformedRecords: 0,
+      malformedRecords: [],
       position: parsed.position,
     };
-    const document = JSON.parse(
+    const document = parse(
       makeScanCacheWriter()(
         new Map([
           [path, old],
@@ -500,7 +501,7 @@ describe("ompUsageReader transcripts", () => {
     const current = { ...old, records: rescanned.records, position: rescanned.position };
     expect(
       decodeScanCache(
-        JSON.parse(makeScanCacheWriter()(new Map([[path, current]]), {})),
+        parse(makeScanCacheWriter()(new Map([[path, current]]), {})),
         new Map([["omp", ompUsageFormat]]),
       ).get(path),
     ).toEqual(current);

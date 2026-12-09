@@ -1,48 +1,25 @@
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import type { ResourceTelemetryProcess } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
+import { formatCpuPercent } from "./ResourceTelemetryDiagnostics.logic";
 
-import { visibleResourceTelemetryProcesses } from "./ResourceTelemetryDiagnostics.logic";
+const runtime = vi.hoisted(() => ({ formattingLocale: "en" as string | undefined }));
+vi.mock("../../i18n/runtime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../i18n/runtime")>()),
+  getFormattingLocale: () => runtime.formattingLocale,
+}));
 
-const process = (pid: number, ppid: number, depth: number): ResourceTelemetryProcess => ({
-  identity: { pid, startTimeMs: pid * 1_000 },
-  ppid,
-  childPids: [],
-  depth,
-  name: `process-${pid}`,
-  command: `process-${pid}`,
-  status: "Running",
-  category: pid === 1 ? "server" : "server-child",
-  cpuPercent: 0,
-  cpuTimeMs: 0,
-  residentBytes: 0,
-  peakResidentBytes: 0,
-  virtualBytes: 0,
-  ioReadBytes: 0,
-  ioWriteBytes: 0,
-  ioReadBytesPerSecond: 0,
-  ioWriteBytesPerSecond: 0,
-  ioSemantics: "storage",
-  runTimeMs: 0,
-  firstSeenAt: DateTime.makeUnsafe(0),
-  lastSeenAt: DateTime.makeUnsafe(0),
+afterEach(() => {
+  runtime.formattingLocale = "en";
 });
 
-describe("visibleResourceTelemetryProcesses", () => {
-  it("hides descendants by parentage even when rows are not depth-first", () => {
-    const processes = [
-      process(1, 0, 0),
-      process(10, 0, 0),
-      process(2, 1, 1),
-      process(11, 10, 1),
-      process(3, 2, 2),
-    ];
+describe("formatCpuPercent", () => {
+  it("uses the app language's decimal separator", () => {
+    runtime.formattingLocale = "de";
+    expect(formatCpuPercent(12.34)).toBe("12,3");
+  });
 
-    expect(visibleResourceTelemetryProcesses(processes, new Set(["1:1000"]))).toEqual([
-      processes[0],
-      processes[1],
-      processes[3],
-    ]);
+  it("keeps toFixed rounding and skips digit grouping", () => {
+    expect(formatCpuPercent(0.15)).toBe((0.15).toFixed(1));
+    expect(formatCpuPercent(1234.56)).toBe("1234.6");
   });
 });

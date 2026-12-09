@@ -1,3 +1,4 @@
+import { msg, mFallback, type M } from "gt-i18n";
 import type { EnvironmentUpdatePolicy, ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
 
 // Fork-local: absent or unrecognized destination identity never implies upstream support.
@@ -26,20 +27,26 @@ export function destinationServerUpdateSupported(
   );
 }
 
-export function destinationManualUpdateInfo(policy: EnvironmentUpdatePolicy | undefined) {
+export function destinationManualUpdateInfo(
+  policy: EnvironmentUpdatePolicy | undefined,
+  resolve: M = mFallback,
+) {
   return policy?.distribution === "txcode"
     ? {
-        message: "Tx Code updates are installed manually on this machine.",
+        message: resolve(msg("Tx Code updates are installed manually on this machine.")),
         url: "https://github.com/Coriou/txcode/releases",
       }
     : policy?.distribution === "t3"
       ? {
-          message: "Update T3 Code manually on this machine.",
+          message: resolve(msg("Update T3 Code manually on this machine.")),
           url: "https://github.com/pingdotgg/t3code/releases",
         }
       : {
-          message:
-            "Update support is unknown. Follow the installation instructions for this machine.",
+          message: resolve(
+            msg(
+              "Update support is unknown. Follow the installation instructions for this machine.",
+            ),
+          ),
           url: null,
         };
 }

@@ -14,6 +14,7 @@ import {
 } from "./snoozeSpacing.ts";
 import { resolveSnoozePresets } from "./threadSettled.ts";
 
+const INDEFINITE = "9999-12-31T23:59:59.000Z";
 const NOW = "2026-04-10T12:00:00.000Z";
 const TOMORROW = "2026-04-11T09:00:00.000Z";
 const MINUTE_MS = 60_000;
@@ -134,6 +135,14 @@ describe("allocateSnoozeSlots", () => {
         spacingMinutes: 5,
       }),
     ).toEqual([TOMORROW, plusMinutes(TOMORROW, 5), plusMinutes(TOMORROW, 10)]);
+    expect(
+      allocateSnoozeSlots({
+        snoozedUntil: INDEFINITE,
+        count: 2,
+        occupied: occupancy(INDEFINITE),
+        spacingMinutes: 5,
+      }),
+    ).toEqual([INDEFINITE, INDEFINITE]);
   });
 
   it("starts after slots that were already taken", () => {
@@ -183,6 +192,7 @@ describe("selectSnoozeOccupancy", () => {
       ...selectSnoozeOccupancy(
         [
           makeShell({ snoozedUntil: TOMORROW, environmentId: "environment-1" }),
+          makeShell({ snoozedUntil: INDEFINITE }),
           makeShell({ snoozedUntil: TOMORROW, environmentId: "environment-2" }),
           makeShell({ snoozedUntil: plusMinutes(TOMORROW, 5), environmentId: "environment-2" }),
         ],

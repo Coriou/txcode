@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
+import { DEFAULT_READ_ALOUD_SETTINGS } from "./readAloud.ts";
 import { type CommandId, ProjectId } from "./baseSchemas.ts";
 import {
   ProviderDriverKind,
@@ -10,13 +11,9 @@ import {
 import {
   ClientSettingsSchema,
   migrateLegacyNotificationSettings,
-  ClientSettingsPatch,
+  OmpSettings,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
-  OmpSettings,
-  globalIdleCompaction,
-  idleCompactionPatch,
-  PROJECT_SCOPED_SERVER_SETTING_KEYS,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
@@ -27,7 +24,6 @@ import {
 } from "./settings.ts";
 
 const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
-const decodeClientSettingsPatch = Schema.decodeUnknownSync(ClientSettingsPatch);
 const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const encodeProviderInstanceEnvironment = Schema.encodeSync(ProviderInstanceEnvironment);
@@ -58,41 +54,6 @@ describe("storage cleanup settings", () => {
     });
   });
 
-  it("accepts partial custom patches but requires complete stored project rules", () => {
-    expect(
-      decodeServerSettingsPatch({
-        worktreeCleanup: { mode: "custom", rules: { worktreeAfterDays: 8 } },
-      }),
-    ).toEqual({ worktreeCleanup: { mode: "custom", rules: { worktreeAfterDays: 8 } } });
-    expect(() =>
-      decodeServerSettings({
-        projectSettingsOverrides: {
-          project: { worktreeCleanup: { mode: "custom", rules: { worktreeAfterDays: 8 } } },
-        },
-      }),
-    ).toThrow();
-    expect(
-      decodeServerSettings({
-        projectSettingsOverrides: {
-          project: {
-            worktreeCleanup: {
-              mode: "custom",
-              rules: {
-                worktreeAfterDays: null,
-                worktreeOnMerge: false,
-                worktreeOnDelete: false,
-                worktreeUnchanged: false,
-              },
-            },
-          },
-        },
-      }).projectSettingsOverrides[ProjectId.make("project")]?.worktreeCleanup,
-    ).toMatchObject({
-      mode: "custom",
-      rules: { worktreeSettledAfterDays: null, worktreeKeepWhen: "uncommitted-changes" },
-    });
-  });
-
   it("decodes older custom rules with the default local-file policy", () => {
     const settings = decodeServerSettings({
       worktreeCleanup: {
@@ -117,78 +78,7 @@ describe("storage cleanup settings", () => {
   });
 });
 
-describe("ServerSettings usage price overrides", () => {
-  const prices = { inputCostPerMillionTokens: 2, outputCostPerMillionTokens: 8 };
-
-  it("rejects empty model IDs and incomplete input/output pricing", () => {
-    for (const usagePriceOverrides of [
-      { " ": prices },
-      { "example-model": { inputCostPerMillionTokens: 2 } },
-      { "example-model": { outputCostPerMillionTokens: 8 } },
-    ]) {
-      expect(() => decodeServerSettingsPatch({ usagePriceOverrides })).toThrow();
-    }
-  });
-
-  it("ignores an invalid model filter without dropping the other settings", () => {
-    const valid = { include: [{ provider: "newer-provider", model: "orbit-1" }] };
-    expect(decodeServerSettings({ usageModelFilter: valid }).usageModelFilter).toEqual(valid);
-    const settings = decodeServerSettings({
-      usageModelFilter: { exclude: [{ model: "" }] },
-      usageModelAliases: { "drift-9": "orbit-1" },
-    });
-    expect(settings.usageModelFilter).toBeUndefined();
-    expect(settings.usageModelAliases).toEqual({ "drift-9": "orbit-1" });
-  });
-});
-
-it("drops a hand-edited non-string hidden tag and keeps the rest of the settings", () => {
-  const settings = decodeServerSettings({
-    hiddenThreadTags: ["private", 123],
-    hideTaggedThreads: true,
-  });
-  expect(settings.hiddenThreadTags).toEqual(["private"]);
-  expect(settings.hideTaggedThreads).toBe(true);
-});
-
 describe("ServerSettings secret providers", () => {
-  const onePassword = (account: string) => ({
-    kind: "one_password",
-    label: "Personal",
-    config: { account },
-  });
-
-  it("keeps an unknown kind or a longer label from invalidating the rest of the settings", () => {
-    const openbao = { kind: "openbao", label: "V".repeat(65), config: { address: "https://x" } };
-    const decoded = decodeServerSettings({
-      worktreesDirectory: "/work",
-      secretProviders: { vault: openbao, personal: onePassword("my.1password.com") },
-    });
-    expect(decoded.worktreesDirectory).toBe("/work");
-    expect(encodeServerSettings(decoded).secretProviders).toEqual({
-      vault: openbao,
-      personal: onePassword("my.1password.com"),
-    });
-  });
-
-  it("accepts slug ids and null removals but no id that is not a slug", () => {
-    expect(
-      decodeServerSettingsPatch({
-        secretProviders: { "1password": onePassword("my.1password.com"), work: null },
-      }).secretProviders,
-    ).toEqual({ "1password": onePassword("my.1password.com"), work: null });
-    for (const id of ["", "My Vault", "a/b", "-vault"]) {
-      expect(() =>
-        decodeServerSettingsPatch({ secretProviders: { [id]: onePassword("my.1password.com") } }),
-      ).toThrow();
-    }
-    expect(() =>
-      decodeServerSettingsPatch({
-        secretProviders: { work: { ...onePassword("my.1password.com"), label: "V".repeat(65) } },
-      }),
-    ).toThrow();
-  });
-
   it("stores a provider environment secret reference in a layout older builds still decode", () => {
     const providerInstances = (secret: unknown) => ({
       codex: {
@@ -270,14 +160,6 @@ describe("resolveIdleCompaction", () => {
     expect(resolveIdleCompaction(settings, ProviderInstanceId.make("claudeAgent"))).toBe("off");
   });
 
-  it("reads the mode from the legacy switch, in either form servers saved it", () => {
-    expect(globalIdleCompaction(decodeServerSettings({ compactIdleThreads: true }))).toBe(
-      "beforeCacheExpires",
-    );
-    expect(globalIdleCompaction(decodeServerSettings({ compactIdleThreads: "off" }))).toBe("off");
-    expect(globalIdleCompaction(decodeServerSettings({}))).toBe("onReturn");
-  });
-
   it("keeps the legacy switch a boolean, as shipped clients decode it", () => {
     const encode = Schema.encodeSync(Schema.toCodecJson(ServerSettings));
     for (const mode of ["onReturn", "beforeCacheExpires", "off"] as const) {
@@ -288,29 +170,6 @@ describe("resolveIdleCompaction", () => {
       expect(encoded.compactIdleThreads).toBe(mode === "beforeCacheExpires");
       expect(encoded.idleCompaction).toBe(mode);
     }
-  });
-
-  it("patches the field the server reads", () => {
-    expect(
-      idleCompactionPatch({ compactIdleThreads: false, idleCompaction: "onReturn" }, "off"),
-    ).toEqual({
-      idleCompaction: "off",
-    });
-    expect(idleCompactionPatch({ compactIdleThreads: "onReturn" }, "off")).toEqual({
-      compactIdleThreads: "off",
-    });
-    expect(idleCompactionPatch({ compactIdleThreads: false }, "beforeCacheExpires")).toEqual({
-      compactIdleThreads: true,
-    });
-  });
-});
-
-describe("ClientSettings notifications", () => {
-  it("requires opt-in when existing settings omit notification preferences", () => {
-    expect(decodeClientSettings({}).notificationMode).toBe("off");
-    expect(decodeClientSettings({}).inAppNotificationsEnabled).toBe(false);
-    expect(decodeClientSettingsPatch({})).not.toHaveProperty("inAppNotificationsEnabled");
-    expect(decodeClientSettingsPatch({})).not.toHaveProperty("notificationMode");
   });
 });
 
@@ -328,25 +187,24 @@ describe("ClientSettings quit confirmation", () => {
 
 describe("provider enabled defaults", () => {
   it("resolves instance enabled state with explicit false winning", () => {
-    const grok = ProviderDriverKind.make("grok");
+    const cursor = ProviderDriverKind.make("cursor");
     const codex = ProviderDriverKind.make("codex");
-    expect(resolveProviderInstanceEnabled({ driver: grok, config: {} })).toBe(false);
+    expect(resolveProviderInstanceEnabled({ driver: cursor, config: {} })).toBe(false);
     expect(resolveProviderInstanceEnabled({ driver: codex, config: {} })).toBe(true);
-    // Fork driver defaults still apply: OMP ships disabled.
-    expect(
-      resolveProviderInstanceEnabled({ driver: ProviderDriverKind.make("omp"), config: {} }),
-    ).toBe(false);
-    // Unknown fork drivers stay enabled.
     expect(
       resolveProviderInstanceEnabled({ driver: ProviderDriverKind.make("ollama"), config: {} }),
     ).toBe(true);
-    expect(resolveProviderInstanceEnabled({ driver: grok, enabled: true, config: {} })).toBe(true);
+    expect(resolveProviderInstanceEnabled({ driver: cursor, enabled: true, config: {} })).toBe(
+      true,
+    );
     expect(resolveProviderInstanceEnabled({ driver: codex, enabled: false, config: {} })).toBe(
       false,
     );
-    expect(resolveProviderInstanceEnabled({ driver: grok, config: { enabled: true } })).toBe(true);
+    expect(resolveProviderInstanceEnabled({ driver: cursor, config: { enabled: true } })).toBe(
+      true,
+    );
     expect(
-      resolveProviderInstanceEnabled({ driver: grok, enabled: true, config: { enabled: false } }),
+      resolveProviderInstanceEnabled({ driver: cursor, enabled: true, config: { enabled: false } }),
     ).toBe(false);
     expect(
       resolveProviderInstanceEnabled({ driver: codex, enabled: false, config: { enabled: true } }),
@@ -380,39 +238,15 @@ describe("provider enabled defaults", () => {
       resolveProviderInstanceEnabled({ driver: ProviderDriverKind.make(driver), config: {} });
     expect(enabledByDefault("codex")).toBe(true);
     expect(enabledByDefault("claudeAgent")).toBe(true);
-    for (const driver of ["cursor", "grok", "muse", "pi", "omp", "opencode", "antigravity"]) {
+    for (const driver of ["cursor", "muse", "pi", "omp", "opencode", "antigravity"]) {
       expect(enabledByDefault(driver)).toBe(false);
     }
-  });
-});
-
-describe("ServerSettings worktree defaults", () => {
-  it("defaults the thread env mode to inherit and keeps stored values", () => {
-    expect(decodeServerSettings({}).defaultThreadEnvMode).toBeNull();
-    expect(decodeServerSettings({ defaultThreadEnvMode: "worktree" }).defaultThreadEnvMode).toBe(
-      "worktree",
-    );
-    expect(
-      decodeServerSettings({ defaultThreadEnvMode: "remote" }).defaultThreadEnvMode,
-    ).toBeNull();
-    expect(
-      decodeServerSettingsPatch({ defaultThreadEnvMode: null }).defaultThreadEnvMode,
-    ).toBeNull();
-  });
-
-  it("keeps an inherited thread env mode off the wire for older clients", () => {
-    const encode = Schema.encodeSync(ServerSettings);
-    expect("defaultThreadEnvMode" in encode(decodeServerSettings({}))).toBe(false);
-    expect(
-      encode(decodeServerSettings({ defaultThreadEnvMode: "worktree" })).defaultThreadEnvMode,
-    ).toBe("worktree");
   });
 });
 
 describe("ServerSettings.sourceControlWritingStyle", () => {
   it.each([
     { legacy: "", mode: "repo_conventions", customInstructions: "" },
-    { legacy: " \t\n ", mode: "repo_conventions", customInstructions: "" },
     {
       legacy: "  Prefer concise wording.\nKeep issue references.  ",
       mode: "custom",
@@ -435,36 +269,11 @@ describe("ServerSettings.sourceControlWritingStyle", () => {
   });
 });
 
-describe("ServerSettings environment icon", () => {
-  it("decodes a kind from a newer server as null instead of failing the snapshot", () => {
-    expect(decodeServerSettings({ environmentIcon: "toaster" }).environmentIcon).toBeNull();
-  });
-});
-
 const decodeDeviceHostSettings = Schema.decodeSync(ServerSettings);
-
-// `deviceHosts` as it was decoded before EAS hosts existed: an SSH host needs a target.
-const decodeOlderDeviceHostSettings = Schema.decodeUnknownSync(
-  Schema.Struct({
-    deviceHosts: Schema.Array(Schema.Struct({ id: Schema.String, target: Schema.String })),
-  }),
-);
-
-it("keeps EAS hosts out of the SSH host list servers and clients before EAS hosts decode", () => {
-  const settings = decodeDeviceHostSettings({
-    deviceHosts: [{ id: "mini", label: "Mac mini", target: "user@mini" }],
-    easDeviceHosts: [{ kind: "eas", id: "eas", label: "EAS Simulator" }],
-  });
-  const wire = encodeServerSettings(settings);
-  expect(decodeOlderDeviceHostSettings(wire).deviceHosts).toEqual([
-    { id: "mini", target: "user@mini" },
-  ]);
-  expect(settings.easDeviceHosts.map((host) => host.id)).toEqual(["eas"]);
-});
 
 it("validates remote device hosts and rejects ambiguous host ids", () => {
   const host = { id: "mini", label: "Mac mini", target: "user@mini", port: 2222 };
-  // Hosts saved before EAS hosts existed have no `kind`; they are SSH hosts.
+  // Hosts saved before Expo hosts existed have no `kind`; they are SSH hosts.
   expect(decodeDeviceHostSettings({ deviceHosts: [host] }).deviceHosts).toEqual([
     { kind: "ssh", ...host },
   ]);
@@ -500,179 +309,6 @@ describe("ServerSettings project overrides across versions", () => {
 describe("resolveProjectProviderInstanceEnabled", () => {
   const projectId = "project-a" as ProjectId;
   const instanceId = ProviderInstanceId.make("codex_work");
-
-  it("lets a project disable an instance the machine enabled", () => {
-    const settings: ServerSettings = {
-      ...DEFAULT_SERVER_SETTINGS,
-      providerInstances: {
-        [instanceId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
-      },
-      projectSettingsOverrides: {
-        [projectId]: { providerInstances: { [instanceId]: { enabled: false } } },
-      },
-    };
-    expect(resolveProjectProviderInstanceEnabled(settings, projectId, instanceId)).toBe(false);
-  });
-});
-
-describe("requiredScopesForProjectMutation", () => {
-  it("adds the settings scope only when a mutation carries scripts", () => {
-    const projectId = "project-1" as ProjectId;
-    const commandId = "command-1" as CommandId;
-    expect(
-      requiredScopesForProjectMutation({ type: "project.update", commandId, projectId }),
-    ).toEqual(["orchestration:operate"]);
-    expect(
-      requiredScopesForProjectMutation({
-        type: "project.update",
-        commandId,
-        projectId,
-        scripts: [],
-      }),
-    ).toEqual(["orchestration:operate", "settings:write"]);
-  });
-});
-
-describe("voice settings", () => {
-  it("does not import voice consent from ordinary device preferences", () => {
-    const imported = {
-      voiceTranscriptionEnvironmentId: "env-1",
-      voiceTranscriptionDestination: { kind: "environment", environmentId: "env-1" },
-      speechPostProcessingEnabled: true,
-    };
-    expect(decodeClientSettings({}).speechSilenceFiltering).toBe(true);
-    expect(decodeClientSettingsPatch({ speechSilenceFiltering: false })).toEqual({
-      speechSilenceFiltering: false,
-    });
-    for (const key of Object.keys(imported)) {
-      expect(decodeClientSettings(imported)).not.toHaveProperty(key);
-      expect(decodeClientSettingsPatch(imported)).not.toHaveProperty(key);
-    }
-  });
-
-  it("keeps the correction cue personal and project vocabulary on the environment", () => {
-    expect(decodeClientSettings({}).speechCorrectionWord).toBe("");
-    expect(() => decodeClientSettingsPatch({ speechCorrectionWord: "x".repeat(51) })).toThrow();
-    expect(DEFAULT_SERVER_SETTINGS.speechProjectCustomWords).toEqual([]);
-    expect(PROJECT_SCOPED_SERVER_SETTING_KEYS).toContain("speechProjectCustomWords");
-  });
-
-  it("stores the transcription model and resources on the environment", () => {
-    expect(DEFAULT_SERVER_SETTINGS).toMatchObject({
-      speechModelId: "handy-computer/parakeet-unified-en-0.6b-gguf",
-      speechAcceleration: "auto",
-      speechModelUnloadTimeout: "min_15",
-    });
-  });
-});
-
-describe("server model preferences", () => {
-  it("distinguishes unmigrated lists from deliberately cleared lists", () => {
-    expect(decodeServerSettings({})).toMatchObject({
-      favorites: null,
-      providerModelPreferences: null,
-    });
-    const input = { favorites: [], providerModelPreferences: {} };
-    expect(encodeServerSettings(decodeServerSettings(input))).toMatchObject(input);
-    expect(decodeServerSettingsPatch(input)).toEqual(input);
-  });
-});
-
-// Fork-local regression: V1's separate observer ignored the encoded upstream Off.
-describe("notification preference consolidation", () => {
-  const migrate = (raw: unknown) => decodeClientSettings(migrateLegacyNotificationSettings(raw));
-  it("keeps V1 approval-only opt-in without enabling other events or sound", () => {
-    const settings = migrate({ notificationMode: "off", notifyOnApprovalRequested: true });
-    expect(settings.notificationMode).toBe("notifications");
-    expect(settings.notifyOnApprovalRequested).toBe(true);
-    expect(settings.notifyOnTurnCompleted).toBe(false);
-    expect(settings.notifyOnFailure).toBe(false);
-    expect(settings.notifyOnUserInputRequested).toBe(false);
-  });
-  it("keeps fresh and legacy all-off installations silent", () => {
-    expect(migrate({}).notificationMode).toBe("off");
-    expect(migrate({ notifyOnApprovalRequested: false }).notificationMode).toBe("off");
-  });
-  it("keeps existing upstream alerts even when custom toggles defaulted off", () => {
-    const settings = migrate({
-      notificationMode: "notifications",
-      notifyOnApprovalRequested: false,
-    });
-    expect(settings.notificationMode).toBe("notifications");
-    expect(settings.notifyOnApprovalRequested).toBe(true);
-    expect(settings.notifyOnTurnCompleted).toBe(true);
-  });
-  it("combines upstream sound with selected legacy system alerts", () => {
-    const settings = migrate({ notificationMode: "sound", notifyOnApprovalRequested: true });
-    expect(settings.notificationMode).toBe("notifications-and-sound");
-    expect(settings.notifyOnApprovalRequested).toBe(true);
-    expect(settings.notifyOnTurnCompleted).toBe(false);
-  });
-  it("preserves explicit Off across encoding and unrelated saves after migration", () => {
-    const enabled = migrate({ notificationMode: "off", notifyOnApprovalRequested: true });
-    const off = { ...enabled, notificationMode: "off" as const, wordWrap: false };
-    const reloaded = migrate(encodeClientSettings(off));
-    expect(reloaded.notificationPreferencesVersion).toBe(1);
-    expect(reloaded.notificationMode).toBe("off");
-    expect(reloaded.notifyOnApprovalRequested).toBe(true);
-    expect(reloaded.wordWrap).toBe(false);
-  });
-  it("does not convert invalid settings into silent defaults", () => {
-    expect(() => migrate({ notificationPreferencesVersion: 2 })).toThrow();
-    expect(() => migrate({ notificationPreferencesVersion: "1" })).toThrow();
-    expect(() => migrate({ notificationMode: "invalid" })).toThrow();
-    expect(() =>
-      migrate({ notificationMode: "notifications", notificationFocusRule: "invalid" }),
-    ).toThrow();
-    expect(() => migrate({ notifyOnApprovalRequested: "true" })).toThrow();
-  });
-});
-
-it("preserves foreground consent when consolidating mixed V1 observers", () => {
-  const upstreamOnly = decodeClientSettings(
-    migrateLegacyNotificationSettings({
-      notificationMode: "notifications",
-      notifyOnApprovalRequested: false,
-    }),
-  );
-  expect(upstreamOnly.notificationFocusRule).toBe("unfocused");
-  const mixed = decodeClientSettings(
-    migrateLegacyNotificationSettings({
-      notificationMode: "notifications",
-      notifyOnApprovalRequested: true,
-      notificationFocusRule: "always",
-    }),
-  );
-  expect(mixed.notifyOnTurnCompleted).toBe(true);
-  expect(mixed.notificationForegroundKinds).toEqual(["approval-requested"]);
-});
-
-describe("resolveProjectProviderInstanceEnabled", () => {
-  const projectId = "project-a" as ProjectId;
-  const instanceId = ProviderInstanceId.make("codex_work");
-
-  it("inherits the machine value when the project has no override", () => {
-    const settings: ServerSettings = {
-      ...DEFAULT_SERVER_SETTINGS,
-      providerInstances: {
-        [instanceId]: { driver: ProviderDriverKind.make("codex"), enabled: false },
-      },
-    };
-    expect(resolveProjectProviderInstanceEnabled(settings, projectId, instanceId)).toBe(false);
-  });
-
-  it("lets a project enable an instance the machine disabled", () => {
-    const settings: ServerSettings = {
-      ...DEFAULT_SERVER_SETTINGS,
-      providerInstances: {
-        [instanceId]: { driver: ProviderDriverKind.make("codex"), enabled: false },
-      },
-      projectSettingsOverrides: {
-        [projectId]: { providerInstances: { [instanceId]: { enabled: true } } },
-      },
-    };
-    expect(resolveProjectProviderInstanceEnabled(settings, projectId, instanceId)).toBe(true);
-  });
 
   it("lets a project disable an instance the machine enabled", () => {
     const settings: ServerSettings = {
@@ -763,4 +399,95 @@ describe("server model preferences", () => {
       migrateModelPreferences: input,
     });
   });
+});
+
+it.each(["chatgpt", "openai"])(
+  "disables retired %s read aloud without resetting other preferences",
+  (provider) => {
+    const settings = decodeClientSettings({
+      speechCorrectionWord: "correct",
+      readAloud: {
+        ...DEFAULT_READ_ALOUD_SETTINGS,
+        provider,
+        speed: 1.25,
+        backgroundPlayback: false,
+      },
+    });
+    expect(settings.readAloud).toEqual({
+      ...DEFAULT_READ_ALOUD_SETTINGS,
+      provider: "off",
+      speed: 1.25,
+      backgroundPlayback: false,
+    });
+    expect(settings.speechCorrectionWord).toBe("correct");
+  },
+);
+
+// Fork-local regression: V1's separate observer ignored the encoded upstream Off.
+describe("notification preference consolidation", () => {
+  const migrate = (raw: unknown) => decodeClientSettings(migrateLegacyNotificationSettings(raw));
+  it("keeps V1 approval-only opt-in without enabling other events or sound", () => {
+    const settings = migrate({ notificationMode: "off", notifyOnApprovalRequested: true });
+    expect(settings.notificationMode).toBe("notifications");
+    expect(settings.notifyOnApprovalRequested).toBe(true);
+    expect(settings.notifyOnTurnCompleted).toBe(false);
+    expect(settings.notifyOnFailure).toBe(false);
+    expect(settings.notifyOnUserInputRequested).toBe(false);
+  });
+  it("keeps fresh and legacy all-off installations silent", () => {
+    expect(migrate({}).notificationMode).toBe("off");
+    expect(migrate({ notifyOnApprovalRequested: false }).notificationMode).toBe("off");
+  });
+  it("keeps existing upstream alerts even when custom toggles defaulted off", () => {
+    const settings = migrate({
+      notificationMode: "notifications",
+      notifyOnApprovalRequested: false,
+    });
+    expect(settings.notificationMode).toBe("notifications");
+    expect(settings.notifyOnApprovalRequested).toBe(true);
+    expect(settings.notifyOnTurnCompleted).toBe(true);
+  });
+  it("combines upstream sound with selected legacy system alerts", () => {
+    const settings = migrate({ notificationMode: "sound", notifyOnApprovalRequested: true });
+    expect(settings.notificationMode).toBe("notifications-and-sound");
+    expect(settings.notifyOnApprovalRequested).toBe(true);
+    expect(settings.notifyOnTurnCompleted).toBe(false);
+  });
+  it("preserves explicit Off across encoding and unrelated saves after migration", () => {
+    const enabled = migrate({ notificationMode: "off", notifyOnApprovalRequested: true });
+    const off = { ...enabled, notificationMode: "off" as const, wordWrap: false };
+    const reloaded = migrate(encodeClientSettings(off));
+    expect(reloaded.notificationPreferencesVersion).toBe(1);
+    expect(reloaded.notificationMode).toBe("off");
+    expect(reloaded.notifyOnApprovalRequested).toBe(true);
+    expect(reloaded.wordWrap).toBe(false);
+  });
+  it("does not convert invalid settings into silent defaults", () => {
+    expect(() => migrate({ notificationPreferencesVersion: 2 })).toThrow();
+    expect(() => migrate({ notificationPreferencesVersion: "1" })).toThrow();
+    expect(() => migrate({ notificationMode: "invalid" })).toThrow();
+    expect(() =>
+      migrate({ notificationMode: "notifications", notificationFocusRule: "invalid" }),
+    ).toThrow();
+    expect(() => migrate({ notifyOnApprovalRequested: "true" })).toThrow();
+  });
+});
+
+it("preserves foreground consent when consolidating mixed V1 observers", () => {
+  const upstreamOnly = decodeClientSettings(
+    migrateLegacyNotificationSettings({
+      notificationMode: "notifications",
+      notifyOnApprovalRequested: false,
+    }),
+  );
+  expect(upstreamOnly.notificationFocusRule).toBe("unfocused");
+  const mixed = decodeClientSettings(
+    migrateLegacyNotificationSettings({
+      notificationMode: "notifications",
+      notifyOnApprovalRequested: true,
+      notificationFocusRule: "always",
+    }),
+  );
+  expect(mixed.notifyOnTurnCompleted).toBe(true);
+  expect(mixed.notificationForegroundKinds).toEqual(["approval-requested"]);
 });

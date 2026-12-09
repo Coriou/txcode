@@ -218,6 +218,7 @@ const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
 const router = {
   state: { matches: [] as Array<{ params: { environmentId?: string; threadId?: string } }> },
   navigate: state.navigate,
+  subscribe: () => () => {},
 } as unknown as AnyRouter;
 
 let stopNotifications: (() => void) | null = null;
@@ -378,6 +379,7 @@ describe("thread notifications", () => {
     expect(state.add).toHaveBeenCalledTimes(1);
     expect(state.notification).toHaveBeenCalledTimes(1);
     expect(state.notification).toHaveBeenCalledWith(title, {
+      requireInteraction: false,
       body: "Fix the login form",
       tag: notificationTag,
       silent: true,
@@ -451,6 +453,7 @@ describe("thread notifications", () => {
     await complete();
     expect(state.add).not.toHaveBeenCalled();
     expect(state.notification).toHaveBeenCalledWith("Thread completed", {
+      requireInteraction: false,
       body: "Fix the login form",
       tag: notificationTag,
       silent: true,

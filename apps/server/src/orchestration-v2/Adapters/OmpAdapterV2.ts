@@ -157,12 +157,19 @@ export function makeOmpAcpAdapterFlavor(options: OmpAdapterV2Options): AcpAdapte
           : "ask",
     selectPermissionOptionId: selectOmpPermissionOptionId,
     selectAutoApprovedPermissionOption: selectAutoApprovedOmpPermissionOption,
-    mapFormElicitation: (request) => {
-      const questions = ompElicitationQuestions(request);
+    extractElicitationForm: (request) => {
+      if (!("requestedSchema" in request)) return undefined;
+      const questions = ompElicitationQuestions({
+        message: request.message,
+        requestedSchema: request.requestedSchema,
+      });
       if (questions.length === 0) return undefined;
       return {
         questions: questions.map(({ question }) => question),
-        content: (answers) => buildOmpElicitationContent(questions, answers),
+        respond: (answers) => ({
+          action: "accept",
+          content: buildOmpElicitationContent(questions, answers),
+        }),
       };
     },
     applyModelSelection: ({ runtime, startResult, modelSelection }) =>

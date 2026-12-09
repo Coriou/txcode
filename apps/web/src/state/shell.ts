@@ -91,10 +91,11 @@ export const allEnvironmentShellsBootstrappedAtom = Atom.make((get) => {
   return true;
 }).pipe(Atom.withLabel("web-all-environment-shells-bootstrapped"));
 
-/** Whether the environment's shell event stream is established (drives Reconnecting pills). */
+const shellStreamLiveAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.map(environmentShell.stateValueAtom(environmentId), shellStreamIsLive),
+);
 export function useShellStreamLive(environmentId: EnvironmentId): boolean {
-  const state = useAtomValue(environmentShell.stateValueAtom(environmentId));
-  return shellStreamIsLive(state);
+  return useAtomValue(shellStreamLiveAtom(environmentId));
 }
 
 // Catalog can precede primary discovery; an empty or incomplete catalog cannot prove absence.

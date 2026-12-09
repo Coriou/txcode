@@ -1,3 +1,4 @@
+import { APP_BASE_NAME } from "../lib/mobileBranding";
 import type { ColorValue } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { withUniwind } from "uniwind";
@@ -16,7 +17,7 @@ export function T3Wordmark(props: {
   const aspectRatio = 94.3941 / 56;
   return (
     <Svg
-      accessibilityLabel="Tx"
+      accessibilityLabel={APP_BASE_NAME}
       height={props.height}
       width={props.height * aspectRatio}
       viewBox="15.5309 37 94.3941 56"

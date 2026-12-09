@@ -1,3 +1,5 @@
+import { msg } from "gt-react";
+import type { MessageResolver } from "../i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import {
@@ -63,9 +65,6 @@ export function useWorkspaceDriftVerdict(
   );
 }
 
-const UNKNOWN_PREFERRED_COPY_LABEL = "your preferred copy";
-const UNKNOWN_ENVIRONMENT_LABEL = "another environment";
-
 /**
  * Warning copy for a diverged verdict, phrased against the group's preferred
  * copy. Returns null for anything that should not be surfaced (including
@@ -73,28 +72,30 @@ const UNKNOWN_ENVIRONMENT_LABEL = "another environment";
  */
 export function describeWorkspaceDrift(input: {
   readonly verdict: WorkspaceDriftVerdict;
+  readonly resolve: MessageResolver;
   /** Environment whose copy is the comparison baseline for the surface. */
   readonly preferredEnvironmentId: EnvironmentId;
   readonly resolveEnvironmentLabel: (environmentId: EnvironmentId) => string | null;
 }): string | null {
-  const { verdict, resolveEnvironmentLabel } = input;
+  const { verdict, resolveEnvironmentLabel, resolve } = input;
   if (verdict.kind !== "diverged") {
     return null;
   }
   if (verdict.heads.length > 1) {
-    return `Differs from ${
-      resolveEnvironmentLabel(input.preferredEnvironmentId) ?? UNKNOWN_PREFERRED_COPY_LABEL
-    }: different branch or commit`;
+    const copy =
+      resolveEnvironmentLabel(input.preferredEnvironmentId) ?? resolve(msg("your preferred copy"));
+    return resolve(msg`Differs from ${{ copy }}: different branch or commit`);
   }
   if (verdict.dirtyMembers.length > 0) {
     const labels = [
       ...new Set(
         verdict.dirtyMembers.map(
-          (member) => resolveEnvironmentLabel(member.environmentId) ?? UNKNOWN_ENVIRONMENT_LABEL,
+          (member) =>
+            resolveEnvironmentLabel(member.environmentId) ?? resolve(msg("another environment")),
         ),
       ),
     ];
-    return `Uncommitted changes on ${labels.join(", ")}`;
+    return resolve(msg`Uncommitted changes on ${{ environments: labels.join(", ") }}`);
   }
   return null;
 }

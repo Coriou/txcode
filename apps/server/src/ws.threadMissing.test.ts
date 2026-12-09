@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import { OrchestrationV2GetThreadProjectionError, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -34,6 +35,7 @@ const services = Layer.unwrap(
 ).pipe(
   Layer.provide(ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
   Layer.merge(Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({})),
+  Layer.provide(NodeCrypto.layer),
 );
 
 it.effect.each([false, true])(

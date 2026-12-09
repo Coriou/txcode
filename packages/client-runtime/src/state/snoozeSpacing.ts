@@ -1,6 +1,11 @@
 // @effect-diagnostics globalDate:off -- Slot allocation works in epoch milliseconds.
 // Fork-local: spread snoozes that would otherwise wake together; upstream has no equivalent.
-import { effectiveSnoozed, type SnoozePreset, type ThreadSnoozeShell } from "./threadSettled.ts";
+import {
+  isIndefiniteSnooze,
+  effectiveSnoozed,
+  type SnoozePreset,
+  type ThreadSnoozeShell,
+} from "./threadSettled.ts";
 
 /** A crowded preset still wakes within the hour; past that, colliding snoozes share the last slot. */
 const MAX_SNOOZE_SPACING_OFFSET_MS = 60 * 60 * 1_000;
@@ -29,7 +34,12 @@ export function snoozeReservationKey<T extends SnoozeOccupantShell>(
   const stamps: string[] = [];
   for (const shell of shells) {
     if (shell.archivedAt != null) continue;
-    if (!effectiveSnoozed(shell, options) || shell.snoozedUntil == null) continue;
+    if (
+      !effectiveSnoozed(shell, options) ||
+      shell.snoozedUntil == null ||
+      isIndefiniteSnooze(shell.snoozedUntil)
+    )
+      continue;
     stamps.push(shell.snoozedUntil);
   }
   stamps.sort();
@@ -69,7 +79,7 @@ export function selectSnoozeOccupancy<T extends SnoozeOccupantShell>(
     if (shell.archivedAt != null) continue;
     if (options.exclude?.(shell) === true) continue;
     if (!effectiveSnoozed(shell, options)) continue;
-    if (shell.snoozedUntil == null) continue;
+    if (shell.snoozedUntil == null || isIndefiniteSnooze(shell.snoozedUntil)) continue;
     const wakeAtMs = Date.parse(shell.snoozedUntil);
     if (Number.isNaN(wakeAtMs)) continue;
     occupancy.set(wakeAtMs, (occupancy.get(wakeAtMs) ?? 0) + 1);
@@ -98,6 +108,7 @@ export function allocateSnoozeSlot(input: {
   readonly occupied: SnoozeOccupancy;
   readonly spacingMinutes: number;
 }): string {
+  if (isIndefiniteSnooze(input.snoozedUntil)) return input.snoozedUntil;
   const baseMs = Date.parse(input.snoozedUntil);
   const stepMs = input.spacingMinutes * MINUTE_MS;
   if (Number.isNaN(baseMs) || stepMs <= 0) return input.snoozedUntil;
@@ -145,7 +156,7 @@ export function spaceSnoozePresets(
     readonly formatWhenLabel?: (preset: SnoozePreset, snoozedUntil: string) => string;
   },
 ): ReadonlyArray<SnoozePreset> {
-  if (options.spacingMinutes <= 0) return presets;
+  if (options.spacingMinutes <= 0 || !options.occupied?.size) return presets;
   const occupied = options.occupied ?? NO_OCCUPANTS;
   const formatWhenLabel = options.formatWhenLabel ?? formatSnoozeWhenLabel;
   return presets.map((preset) => {

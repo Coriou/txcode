@@ -1,6 +1,7 @@
 import { Switch } from "../ui/switch";
 import type { NotificationFocusRule } from "@t3tools/contracts";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import {
@@ -11,10 +12,13 @@ import {
 } from "../../threadNotifications";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsRow } from "./settingsLayout";
-import { searchableSetting } from "./settingsSearch";
+import { useSearchableSetting } from "./settingsSearch";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
 export function NotificationSettings() {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const m = useMessages();
   const settings = useScopedSettings();
   const mode = settings.notificationMode;
   const updateSettings = useUpdateScopedSettings();
@@ -27,7 +31,7 @@ export function NotificationSettings() {
         {...searchableSetting("thread-notifications")}
         description={
           permissionMessage ??
-          "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while Tx Code is open."
+          gt`System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while Tx Code is open.`
         }
         control={
           <Select
@@ -46,7 +50,7 @@ export function NotificationSettings() {
               if (hasDesktopNotifications(value)) {
                 if (typeof Notification === "undefined" || !window.isSecureContext) {
                   setPermissionMessage(
-                    "Notifications need a supported browser over HTTPS, or the desktop app. Sound only is still available.",
+                    gt`Notifications need a supported browser over HTTPS, or the desktop app. Sound only is still available.`,
                   );
                   return;
                 }
@@ -55,13 +59,13 @@ export function NotificationSettings() {
                 setRequesting(false);
                 if (permission._tag === "Failure") {
                   setPermissionMessage(
-                    "Notifications are unavailable in this browser. Sound only is still available.",
+                    gt`Notifications are unavailable in this browser. Sound only is still available.`,
                   );
                   return;
                 }
                 if (permission.value !== "granted") {
                   setPermissionMessage(
-                    "Allow notifications in your browser or system settings, then choose this option again. Sound only is still available.",
+                    gt`Allow notifications in your browser or system settings, then choose this option again. Sound only is still available.`,
                   );
                   return;
                 }
@@ -69,13 +73,17 @@ export function NotificationSettings() {
               updateSettings({ notificationMode: value });
             }}
           >
-            <SelectTrigger size="sm" className="w-full sm:w-56" aria-label="Thread notifications">
-              <SelectValue>{NOTIFICATION_MODE_LABELS[mode]}</SelectValue>
+            <SelectTrigger
+              size="sm"
+              className="w-full sm:w-56"
+              aria-label={gt`Thread notifications`}
+            >
+              <SelectValue>{m(NOTIFICATION_MODE_LABELS[mode])}</SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
               {Object.entries(NOTIFICATION_MODE_LABELS).map(([value, label]) => (
                 <SelectItem key={value} hideIndicator value={value}>
-                  {label}
+                  {m(label)}
                 </SelectItem>
               ))}
             </SelectPopup>
@@ -84,17 +92,17 @@ export function NotificationSettings() {
       />
       {(
         [
-          ["notifyOnTurnCompleted", "Completion alerts", "notify-turn-completed"],
-          ["notifyOnFailure", "Failure alerts", "notify-failures"],
-          ["notifyOnApprovalRequested", "Approval alerts", "notify-approval-requests"],
-          ["notifyOnUserInputRequested", "Input alerts", "notify-input-requests"],
+          ["notifyOnTurnCompleted", gt`Completion alerts`, "notify-turn-completed"],
+          ["notifyOnFailure", gt`Failure alerts`, "notify-failures"],
+          ["notifyOnApprovalRequested", gt`Approval alerts`, "notify-approval-requests"],
+          ["notifyOnUserInputRequested", gt`Input alerts`, "notify-input-requests"],
         ] as const
       ).map(([key, label, id]) => (
         <SettingsRow
           key={key}
           {...searchableSetting(id)}
           title={label}
-          description="Choose which events show system notifications."
+          description={gt`Choose which events show system notifications.`}
           control={
             <Switch
               checked={settings[key]}
@@ -108,8 +116,8 @@ export function NotificationSettings() {
       ))}
       <SettingsRow
         {...searchableSetting("notification-focus-rule")}
-        title="Alert focus"
-        description="When system notifications can appear."
+        title={gt`Alert focus`}
+        description={gt`When system notifications can appear.`}
         control={
           <Select
             value={settings.notificationFocusRule}
@@ -122,14 +130,14 @@ export function NotificationSettings() {
                 updateSettings({ notificationFocusRule: value, notificationForegroundKinds: null });
             }}
           >
-            <SelectTrigger size="sm" aria-label="Alert focus">
+            <SelectTrigger size="sm" aria-label={gt`Alert focus`}>
               <SelectValue>
                 {
                   (
                     {
-                      always: "Always",
-                      unfocused: "When unfocused",
-                      "unfocused-or-different-thread": "When unfocused or viewing another thread",
+                      always: gt`Always`,
+                      unfocused: gt`When unfocused`,
+                      "unfocused-or-different-thread": gt`When unfocused or viewing another thread`,
                     } satisfies Record<NotificationFocusRule, string>
                   )[settings.notificationFocusRule]
                 }
@@ -137,9 +145,9 @@ export function NotificationSettings() {
             </SelectTrigger>
             <SelectPopup>
               {Object.entries({
-                always: "Always",
-                unfocused: "When unfocused",
-                "unfocused-or-different-thread": "When unfocused or viewing another thread",
+                always: gt`Always`,
+                unfocused: gt`When unfocused`,
+                "unfocused-or-different-thread": gt`When unfocused or viewing another thread`,
               }).map(([value, label]) => (
                 <SelectItem key={value} value={value}>
                   {label}

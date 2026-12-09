@@ -33,7 +33,6 @@ import * as EventStore from "../EventStore.ts";
 import * as EventSink from "../EventSink.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 import * as LegacyImporter from "../legacy/LegacyV1ThreadImporter.ts";
-import { shouldPrepareLegacyImportHandoff } from "../Orchestrator.ts";
 import { ChildProcessSpawner } from "effect/process";
 import * as ServerConfig from "../../config.ts";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
@@ -573,7 +572,7 @@ const migrationStores = Layer.mergeAll(
   SqlitePersistence.layerMemory,
   EventStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
   ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
-);
+).pipe(Layer.provide(NodeCrypto.layer));
 const migrationSink = EventSink.layer.pipe(Layer.provide(migrationStores));
 const migrationLayer = Layer.mergeAll(
   layer,
@@ -627,14 +626,6 @@ describe("OMP V1 to V2 cutover", () => {
         assert.equal(nativeThread!.providerSessionId, null);
         assert.equal(nativeThread!.status, "not_loaded");
         assert.equal(projection.thread.activeProviderThreadId, nativeThread!.id);
-        assert.isFalse(
-          shouldPrepareLegacyImportHandoff({
-            historyOrigin: projection.thread.historyOrigin,
-            hasCompletedRun: false,
-            legacyImportItemCount: projection.turnItems.length,
-            hasRetainedNativeHistory: true,
-          }),
-        );
         assert.deepEqual(yield* importer.reconcileShells, {
           importedThreadCount: 0,
           importedMessageCount: 0,
@@ -707,13 +698,6 @@ describe("OMP V1 to V2 cutover", () => {
           const projection = yield* projections.getThreadProjection(legacyThreadId);
           assert.lengthOf(projection.providerThreads, 0);
           assert.isNull(projection.thread.activeProviderThreadId);
-          assert.isTrue(
-            shouldPrepareLegacyImportHandoff({
-              historyOrigin: projection.thread.historyOrigin,
-              hasCompletedRun: false,
-              legacyImportItemCount: projection.turnItems.length,
-            }),
-          );
         }
       }).pipe(Effect.provide(migrationLayer), Effect.scoped),
   );

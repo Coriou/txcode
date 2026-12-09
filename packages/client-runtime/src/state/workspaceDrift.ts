@@ -48,13 +48,7 @@ interface DriftSignature {
   readonly members: ReadonlyArray<DriftMember>;
 }
 
-/**
- * Groups members of one branch into commit signatures. An absent headOid folds
- * into the branch's single known commit when there is exactly one (presence
- * beats absence), so an old server never manufactures a head mismatch; several
- * distinct known commits stay separate and unobserved members keep their own
- * signature rather than being pinned to a commit they never reported.
- */
+// Older servers omit the commit. Only attribute that member to a commit when it is unambiguous.
 function signaturesForRef(members: ReadonlyArray<DriftMember>): Array<DriftSignature> {
   const knownOids = [
     ...new Set(members.flatMap((member) => (member.headOid === undefined ? [] : [member.headOid]))),

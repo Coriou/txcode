@@ -52,12 +52,10 @@ it("aligns a recorded runtime_info product name and keeps the switched model", (
     { driver: ProviderDriverKind.make("kiro"), model: "claude-haiku-4.5" },
   );
   const [userText, runtimeText] = promptParts(result);
-  const current = buildRuntimeInstructions({ harness: "Kiro", model: "claude-sonnet-4.5" });
-  const runtimeInfo = current.slice(
-    0,
-    current.indexOf("</runtime_info>") + "</runtime_info>".length,
+  const [recordedInfo, ...rest] = switchedModelRuntimeInfo.split("</runtime_info>");
+  expect(runtimeText).toBe(
+    [recordedInfo!.replaceAll("T3 Code", "Tx Code"), ...rest].join("</runtime_info>"),
   );
-  expect(runtimeText?.startsWith(runtimeInfo)).toBe(true);
   expect(runtimeText).not.toContain("claude-haiku-4.5");
   expect(runtimeText).toContain("as claude-sonnet-4.5");
   expect(runtimeText).toContain("<pull_request_linking>\n<any>\n</pull_request_linking>");
