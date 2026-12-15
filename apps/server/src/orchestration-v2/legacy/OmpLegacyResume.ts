@@ -8,7 +8,7 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { deriveProviderThread } from "@t3tools/provider-core/server/IdAllocator";
+import { derive } from "@t3tools/provider-core/server/IdAllocator";
 
 const decodeBinding = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -39,7 +39,7 @@ export function ompLegacyProviderThread(
   const driver = ProviderDriverKind.make("omp");
   const nativeId = decoded.value.omp_resume_cursor_json.sessionId;
   return {
-    id: deriveProviderThread({
+    id: derive.providerThread({
       driver,
       providerInstanceId: thread.providerInstanceId,
       nativeThreadId: nativeId,

@@ -99,7 +99,7 @@ const summaryOf = (input: UsageSummaryInput) =>
           cachedInputTokens: 20,
           cacheCreationTokens: 3,
           outputTokens: 4,
-          reasoningTokens: 0,
+          reasoningTokens: 2,
         },
         costUsd: 1.23456,
         cacheSavingsUsd: 0,

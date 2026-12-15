@@ -47,26 +47,22 @@ import {
   type ProviderAdapterDriverCreateInput,
 } from "@t3tools/provider-core/server/adapterDriver";
 import {
-  AcpProviderCapabilitiesV2,
-  makeAcpAdapterV2,
-  type AcpAdapterV2Flavor,
+  AcpProviderCapabilities,
+  makeAcpAdapter,
+  type AcpAdapterFlavor,
 } from "@t3tools/provider-acp/server/adapter";
 
 /** @public */
 export const OMP_PROVIDER = ProviderDriverKind.make("omp");
-const DEFAULT_OMP_SETTINGS = Schema.decodeSync(OmpSettings)({});
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
 const EMPTY_RESPONSE_MESSAGE =
   "The agent returned no response content (empty completions from the model). Retry the turn or switch models.";
 
-export interface OmpAdapterV2Options extends Omit<
-  Parameters<typeof makeAcpAdapterV2>[0],
-  "flavor"
-> {
+export interface OmpAdapterV2Options extends Omit<Parameters<typeof makeAcpAdapter>[0], "flavor"> {
   readonly settings: OmpSettings;
   readonly environment: NodeJS.ProcessEnv;
   readonly childProcessSpawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
-  readonly makeRuntime?: AcpAdapterV2Flavor["makeRuntime"];
+  readonly makeRuntime?: AcpAdapterFlavor["makeRuntime"];
   readonly openRouterRouting?: OmpOpenRouterRoutingPaths | undefined;
   /** Pin writer; the adapter must not depend on the filesystem service. */
   readonly writeRoutingPin?: (input: {
@@ -129,16 +125,16 @@ function withOmpCompletionCheck(runtime: AcpSessionRuntime.AcpSessionRuntime["Se
 }
 
 /** @public */
-export function makeOmpAcpAdapterFlavor(options: OmpAdapterV2Options): AcpAdapterV2Flavor {
+export function makeOmpAcpAdapterFlavor(options: OmpAdapterV2Options): AcpAdapterFlavor {
   // A stored pin the settings no longer offer must not keep routing requests.
   const configuredUpstreams = openRouterUpstreamsFromSetting(options.settings.openrouterUpstreams);
   return {
     driver: OMP_PROVIDER,
     runtimeHarness: "Oh My Pi",
     capabilities: {
-      ...AcpProviderCapabilitiesV2,
-      sessions: { ...AcpProviderCapabilitiesV2.sessions, supportsModelSwitchInSession: true },
-      threads: { ...AcpProviderCapabilitiesV2.threads, canRollbackThread: false },
+      ...AcpProviderCapabilities,
+      sessions: { ...AcpProviderCapabilities.sessions, supportsModelSwitchInSession: true },
+      threads: { ...AcpProviderCapabilities.threads, canRollbackThread: false },
     },
     preparePrompt: ({ prompt }) => prompt,
     appendRuntimeInstructions: false,
@@ -213,7 +209,7 @@ export function makeOmpAcpAdapterFlavor(options: OmpAdapterV2Options): AcpAdapte
 export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
   options: OmpAdapterV2Options,
 ) {
-  return yield* makeAcpAdapterV2({
+  return yield* makeAcpAdapter({
     instanceId: options.instanceId,
     flavor: makeOmpAcpAdapterFlavor(options),
     selfInvocation: options.selfInvocation,
@@ -284,9 +280,6 @@ const prepareOpenRouterRouting = Effect.fn("OmpAdapterV2.prepareOpenRouterRoutin
 });
 
 export const OmpAdapterV2Driver: ProviderAdapterDriver<OmpSettings, OmpAdapterV2DriverEnv> = {
-  driverKind: OMP_PROVIDER,
-  configSchema: OmpSettings,
-  defaultConfig: (): OmpSettings => DEFAULT_OMP_SETTINGS,
   create: Effect.fn("OmpAdapterV2Driver.create")(
     function* (input: ProviderAdapterDriverCreateInput<OmpSettings>) {
       const hostEnvironment = yield* HostProcess.Environment;

@@ -1,4 +1,8 @@
-import { EnvironmentId, type ServerSelfUpdateCapability } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  type ServerSelfUpdateCapability,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -106,7 +110,11 @@ describe("collectServerUpdateTargets", () => {
       servers: targets,
       skipped,
       providerMachines: [
-        { environmentId: fork.environmentId, label: "fork", providers: ["Codex"] },
+        {
+          environmentId: fork.environmentId,
+          label: "fork",
+          candidates: [{ driver: ProviderDriverKind.make("codex") }],
+        },
       ],
     });
     expect(view).toEqual({

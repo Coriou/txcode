@@ -1,4 +1,3 @@
-// @effect-diagnostics globalDate:off -- Presets are local calendar times.
 import type { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 

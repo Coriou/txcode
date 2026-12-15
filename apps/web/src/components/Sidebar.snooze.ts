@@ -5,7 +5,7 @@ import {
   spaceSnoozePresets,
   type SnoozeSpacing,
 } from "@t3tools/client-runtime/state/snooze-spacing";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 import {
   pickSnoozePreset as pickSharedSnoozePreset,
   resolveSnoozePresets as resolveSharedSnoozePresets,
@@ -13,7 +13,7 @@ import {
   type SnoozePreset,
 } from "@t3tools/client-runtime/state/thread-settled";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { getFormattingLocale } from "../i18n/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "../state/server";
@@ -28,7 +28,7 @@ export function resolveSnoozePresets(
   timestampFormat: TimestampFormat,
   environmentId: EnvironmentId,
   spacing?: SnoozeSpacing,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<SnoozePreset> {
   const options = snoozeOptions(timestampFormat, environmentId);
   const presets = resolveSharedSnoozePresets(now, options, resolve);
@@ -49,7 +49,7 @@ export function pickSnoozePreset(
   id: string,
   timestampFormat: TimestampFormat,
   environmentId: EnvironmentId,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): SnoozePreset | undefined {
   const picked = pickSharedSnoozePreset({
     shown,

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The feed is its own loopback Node HTTP listener.
+// oxlint-disable effecttsgo/node-builtin-import -- The feed is its own loopback Node HTTP listener.
 import * as NodeHttp from "node:http";
 
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - standalone fork asset generation.
+// oxlint-disable effecttsgo/node-builtin-import -- standalone fork asset generation.
 // Fork-only copies and silhouettes omitted by upstream's icon exporters.
 import * as NodeFSP from "node:fs/promises";
 import sharp from "sharp";

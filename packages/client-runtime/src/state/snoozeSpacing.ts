@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- Slot allocation works in epoch milliseconds.
+// oxlint-disable effecttsgo/global-date -- Slot allocation works in epoch milliseconds.
 // Fork-local: spread snoozes that would otherwise wake together; upstream has no equivalent.
 import {
   isIndefiniteSnooze,

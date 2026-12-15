@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - standalone fork asset verification.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- standalone fork asset verification.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import sharp from "sharp";

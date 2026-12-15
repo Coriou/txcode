@@ -1,4 +1,4 @@
-import { msg, mFallback, type M } from "gt-i18n";
+import { msg, mSource, type M } from "gt-i18n";
 import type { EnvironmentUpdatePolicy, ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
 
 // Fork-local: absent or unrecognized destination identity never implies upstream support.
@@ -29,7 +29,7 @@ export function destinationServerUpdateSupported(
 
 export function destinationManualUpdateInfo(
   policy: EnvironmentUpdatePolicy | undefined,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   return policy?.distribution === "txcode"
     ? {

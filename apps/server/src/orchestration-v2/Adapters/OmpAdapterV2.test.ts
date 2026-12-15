@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- Runs the native OMP fixture as a child process.
 import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -39,8 +39,8 @@ import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
-  ProviderAdapterV2RuntimePolicy,
-  type ProviderAdapterV2TurnInput,
+  ProviderAdapterRuntimePolicy,
+  type ProviderAdapterTurnInput,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeOmpAdapterV2 } from "./OmpAdapterV2.ts";
 import { parseOmpResume, selectOmpPermissionOptionId } from "../../provider/acp/OmpAcpSupport.ts";
@@ -48,7 +48,7 @@ import { parseOmpResume, selectOmpPermissionOptionId } from "../../provider/acp/
 const layer = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
-  IdAllocator.layer,
+  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
   McpProviderSessions.layer,
   TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),
   ServerConfig.layerTest(process.cwd(), { prefix: "omp-v2-test-" }).pipe(
@@ -94,13 +94,13 @@ exec ${quote(process.execPath)} ${quote(fixture)} "$@"
 
 const open = Effect.fnUntraced(function* (
   environment: NodeJS.ProcessEnv = {},
-  runtimeMode: ProviderAdapterV2RuntimePolicy["runtimeMode"] = "full-access",
+  runtimeMode: ProviderAdapterRuntimePolicy["runtimeMode"] = "full-access",
   modelSelection: ModelSelection = { instanceId, model: "default" },
   initialNativeThreadId?: string,
-  policyOverrides: Pick<ProviderAdapterV2RuntimePolicy, "approvalPolicy" | "sandboxPolicy"> = {},
+  policyOverrides: Pick<ProviderAdapterRuntimePolicy, "approvalPolicy" | "sandboxPolicy"> = {},
 ) {
   const fixture = yield* makeFixture(environment);
-  const runtimePolicy = ProviderAdapterV2RuntimePolicy.make({
+  const runtimePolicy = ProviderAdapterRuntimePolicy.make({
     runtimeMode,
     interactionMode: "default",
     cwd: process.cwd(),
@@ -129,7 +129,7 @@ function makeTurnInput(input: {
   readonly threadId: ThreadId;
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly instanceId: ProviderInstanceId;
-  readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
+  readonly runtimePolicy: ProviderAdapterRuntimePolicy;
   readonly now: DateTime.Utc;
   readonly ordinal?: number;
   readonly modelSelection?: ModelSelection;
@@ -137,7 +137,7 @@ function makeTurnInput(input: {
   readonly messageCreatedBy?: "user" | "agent";
   readonly messageCreationSource?: "web" | "mobile" | "mcp" | "provider" | "server";
   readonly messageText?: string;
-}): ProviderAdapterV2TurnInput {
+}): ProviderAdapterTurnInput {
   const ordinal = input.ordinal ?? 1;
   const suffix = `${input.threadId}:${ordinal}`;
   const modelSelection =
@@ -522,7 +522,7 @@ describe("OMP V2 native ACP parity", () => {
           threadId,
           providerSessionId: ProviderSessionId.make("omp-close-session"),
           modelSelection: { instanceId, model: "default" },
-          runtimePolicy: ProviderAdapterV2RuntimePolicy.make({
+          runtimePolicy: ProviderAdapterRuntimePolicy.make({
             runtimeMode: "full-access",
             interactionMode: "default",
             cwd: process.cwd(),
@@ -630,7 +630,7 @@ describe("OMP V1 to V2 cutover", () => {
           importedThreadCount: 0,
           importedMessageCount: 0,
         });
-        const runtimePolicy = ProviderAdapterV2RuntimePolicy.make({
+        const runtimePolicy = ProviderAdapterRuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
           cwd: process.cwd(),

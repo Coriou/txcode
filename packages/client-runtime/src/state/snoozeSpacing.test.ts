@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- Slot allocation and DST cases use local calendar boundaries.
+// oxlint-disable effecttsgo/global-date -- Slot allocation and DST cases use local calendar boundaries.
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
