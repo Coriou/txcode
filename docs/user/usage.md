@@ -94,6 +94,7 @@ Then read `https://<machine>.<tailnet>.ts.net/usage.json`. To turn it off, run `
 
 - **Who can read it**: People signed in to your tailnet whose access rules reach this Mac, and anyone you share this Mac with in Tailscale. Tagged devices are refused. Do not use Tailscale Funnel; the feed refuses its requests.
 - **When it answers**: The Mac must be awake with Tx Code running. Only the server using the default `~/.txcode` folder serves the feed.
+- **How fresh it is**: Reading the feed refreshes data older than 5 minutes; nothing runs while nobody reads it. If a refresh is slow, you get the last known values and the next read has the new ones.
 - **What it leaves out**: Emails, plans, account names, file paths, and HTTP quota sources. A limit's label can name the model family it applies to.
 
 ```json
