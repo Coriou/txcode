@@ -14,6 +14,10 @@ import {
   collectLimitPools,
   cursorUsageWindowDetails,
   displayLimitWindows,
+  type LimitAccount,
+  paceOf,
+  paceRemainingPercent,
+  remainingPercent,
 } from "@t3tools/shared/usageLimits";
 import { mergeUsage } from "@t3tools/shared/usageMerge";
 import * as DateTime from "effect/DateTime";
@@ -42,6 +46,24 @@ const iso = (millis: number) => DateTime.formatIso(DateTime.makeUnsafe(millis));
 const displayName = (driver: string) =>
   PROVIDER_DISPLAY_NAMES[ProviderDriverKind.make(driver)] ?? driver;
 
+const bankedResets = (accounts: readonly LimitAccount[]) => {
+  const credits = accounts.flatMap(({ limits }) =>
+    limits.resetCredits?.availableCount ? [limits.resetCredits] : [],
+  );
+  return {
+    available: credits.reduce((sum, credit) => sum + credit.availableCount, 0),
+    // The next credit to redeem need not be the first to expire.
+    nextExpiresAt:
+      credits
+        .flatMap(({ nextExpiresAt, options }) => [
+          nextExpiresAt ?? [],
+          ...(options ?? []).map((option) => option.expiresAt ?? []),
+        ])
+        .flat()
+        .sort()[0] ?? null,
+  };
+};
+
 /** @public */
 export const make = Effect.gen(function* () {
   const registry = yield* ProviderRegistry.ProviderRegistry;
@@ -66,27 +88,13 @@ export const make = Effect.gen(function* () {
       new Map([[environmentId, { entry: { target: { label } }, serverConfig }]]),
     );
     return collectLimitPools(accounts, now).map((pool) => {
-      const credits = pool.accounts.flatMap(({ limits }) =>
-        limits.resetCredits?.availableCount ? [limits.resetCredits] : [],
-      );
       return {
         provider: pool.driver,
         name: displayName(pool.driver),
         accounts: pool.accounts.length,
         // The pool is only as fresh as its oldest reading.
         checkedAt: pool.accounts.map((account) => account.limits.checkedAt).sort()[0],
-        bankedResets: {
-          available: credits.reduce((sum, credit) => sum + credit.availableCount, 0),
-          // The next credit to redeem need not be the first to expire.
-          nextExpiresAt:
-            credits
-              .flatMap(({ nextExpiresAt, options }) => [
-                nextExpiresAt ?? [],
-                ...(options ?? []).map((option) => option.expiresAt ?? []),
-              ])
-              .flat()
-              .sort()[0] ?? null,
-        },
+        bankedResets: bankedResets(pool.accounts),
         windows: displayLimitWindows(pool).map((window) => {
           const upcoming = window.resets.filter(({ at }) => at > now);
           const next = upcoming.find(({ restoresPercent }) => restoresPercent > 0) ?? upcoming[0];
@@ -115,6 +123,22 @@ export const make = Effect.gen(function* () {
               at: iso(at),
               restoresPercent,
             })),
+            byAccount: window.members.map((member) => {
+              const { account } = member;
+              const accountReset = window.resets.find((entry) => entry.member === member);
+              return {
+                // A hub account's name can be its e-mail or file name, so only instances are named.
+                name:
+                  (account.environments.length > 0 && account.displayName) ||
+                  displayName(pool.driver),
+                remainingPercent: remainingPercent(member.window),
+                pace: paceOf(member.window, now),
+                paceRemainingPercent: paceRemainingPercent(member.window, now),
+                resetsAt: accountReset ? iso(accountReset.at) : null,
+                bankedResets: bankedResets([account]),
+                checkedAt: account.limits.checkedAt,
+              };
+            }),
           };
         }),
       };

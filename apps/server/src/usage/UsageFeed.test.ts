@@ -23,10 +23,12 @@ import * as UsageService from "./UsageService.ts";
 const NOW = Date.parse("2026-06-15T12:00:00.000Z");
 const SERVED = { host: "mac.tail1234.ts.net", "tailscale-user-login": "reader@example.com" };
 
+const LABELS: Record<string, string> = { home: "Codex", work: "Codex 2", grok: "Grok" };
+
 const codex = (name: string, usedPercent: number, resetsAt: string): ServerProvider => ({
   instanceId: ProviderInstanceId.make(name),
   driver: ProviderDriverKind.make("codex"),
-  displayName: name,
+  displayName: LABELS[name] ?? name,
   enabled: true,
   installed: true,
   version: null,
@@ -210,6 +212,26 @@ it.effect("serves pooled limits and 90 days of spend without account details", (
                 { at: "2026-06-15T13:00:00.000Z", restoresPercent: 45 },
                 { at: "2026-06-15T14:00:00.000Z", restoresPercent: 10 },
               ],
+              byAccount: [
+                {
+                  name: "Codex",
+                  remainingPercent: 10,
+                  pace: "ahead",
+                  paceRemainingPercent: 20,
+                  resetsAt: "2026-06-15T13:00:00.000Z",
+                  bankedResets: { available: 1, nextExpiresAt: "2026-06-20T00:00:00.000Z" },
+                  checkedAt: "2026-06-15T11:00:00.000Z",
+                },
+                {
+                  name: "Codex 2",
+                  remainingPercent: 80,
+                  pace: "under",
+                  paceRemainingPercent: 40,
+                  resetsAt: "2026-06-15T14:00:00.000Z",
+                  bankedResets: { available: 1, nextExpiresAt: "2026-06-20T00:00:00.000Z" },
+                  checkedAt: "2026-06-15T11:00:00.000Z",
+                },
+              ],
             },
           ],
         },
@@ -230,6 +252,17 @@ it.effect("serves pooled limits and 90 days of spend without account details", (
               windowMinutes: 10_080,
               resetsAt: "2026-06-16T12:00:00.000Z",
               resets: [{ at: "2026-06-16T12:00:00.000Z", restoresPercent: 68 }],
+              byAccount: [
+                {
+                  name: "Grok",
+                  remainingPercent: 32,
+                  pace: "under",
+                  paceRemainingPercent: 14,
+                  resetsAt: "2026-06-16T12:00:00.000Z",
+                  bankedResets: { available: 0, nextExpiresAt: null },
+                  checkedAt: "2026-06-15T11:00:00.000Z",
+                },
+              ],
             },
           ],
         },

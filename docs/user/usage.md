@@ -95,7 +95,7 @@ Then read `https://<machine>.<tailnet>.ts.net/usage.json`. To turn it off, run `
 - **Who can read it**: People signed in to your tailnet whose access rules reach this Mac, and anyone you share this Mac with in Tailscale. Tagged devices are refused. Do not use Tailscale Funnel; the feed refuses its requests.
 - **When it answers**: The Mac must be awake with Tx Code running. Only the server using the default `~/.txcode` folder serves the feed.
 - **How fresh it is**: Reading the feed refreshes data older than 5 minutes; nothing runs while nobody reads it. If a refresh is slow, you get the last known values and the next read has the new ones.
-- **What it leaves out**: Emails, plans, account names, file paths, and HTTP quota sources. A limit's label can name the model family it applies to.
+- **What it leaves out**: Emails, plans, file paths, and HTTP quota sources. It does include the names you give providers in **Settings → Providers**. A limit's label can name the model family it applies to.
 
 ```json
 {
@@ -119,7 +119,18 @@ Then read `https://<machine>.<tailnet>.ts.net/usage.json`. To turn it off, run `
           "paceRemainingPercent": 42,
           "windowMinutes": 10080,
           "resetsAt": "2026-03-05T08:00:00.000Z",
-          "resets": [{ "at": "2026-03-05T08:00:00.000Z", "restoresPercent": 36 }]
+          "resets": [{ "at": "2026-03-05T08:00:00.000Z", "restoresPercent": 36 }],
+          "byAccount": [
+            {
+              "name": "Codex",
+              "remainingPercent": 64,
+              "pace": "under",
+              "paceRemainingPercent": 42,
+              "resetsAt": "2026-03-05T08:00:00.000Z",
+              "bankedResets": { "available": 1, "nextExpiresAt": "2026-03-20T00:00:00.000Z" },
+              "checkedAt": "2026-03-02T09:28:00.000Z"
+            }
+          ]
         }
       ]
     }
@@ -149,5 +160,6 @@ Limits match **Usage → Limits**, with the accounts of one provider pooled:
 - `pace` is `ahead` when you use quota faster than time passes, `under` when slower, and `on` within 5 points. `paceRemainingPercent` is what would be left at an even pace. Both are `null` when the provider reports no reset time or window length, and for a session blocked by a spent weekly limit.
 - `resetsAt` is the next reset, preferring one that gives quota back. `resets` lists each account's reset with the share of the pool it restores. A time in the past means the reading predates that reset.
 - `bankedResets` counts the reset credits you can redeem in Tx Code.
+- `byAccount` gives the same figures for each account on its own, next reset first.
 
 `days` runs oldest to newest, and is `null` while spend cannot be read. `tokens` is the sum of the four counts after it. `inputTokens` leaves out cached input, and `outputTokens` includes reasoning. Grok Build appears as `cursor`. Check `checkedAt` and `resetsAt` before trusting a limit: an old reading is still sent.
