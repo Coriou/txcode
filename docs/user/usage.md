@@ -81,3 +81,72 @@ Open **Settings → Providers → Usage providers → Add HTTP source** with a G
 ```
 
 `kind` is `session`, `weekly`, `monthly`, or `other`. Setting `providerInstanceId` binds the quota windows to that instance's thread details card.
+
+## Usage feed
+
+Tx Code serves your limits and the last 90 days of spend as read-only JSON, for a phone widget or script on your [Tailscale](https://tailscale.com) network. It covers the Mac it runs on, not connected environments. Share it once:
+
+```sh
+tailscale serve --bg --set-path /usage.json http://127.0.0.1:3770
+```
+
+Then read `https://<machine>.<tailnet>.ts.net/usage.json`. To turn it off, run `tailscale serve --https=443 --set-path=/usage.json off`.
+
+- **Who can read it**: People signed in to your tailnet whose access rules reach this Mac, and anyone you share this Mac with in Tailscale. Tagged devices are refused. Do not use Tailscale Funnel; the feed refuses its requests.
+- **When it answers**: The Mac must be awake with Tx Code running. Only the server using the default `~/.txcode` folder serves the feed.
+- **What it leaves out**: Emails, plans, account names, file paths, and HTTP quota sources. A limit's label can name the model family it applies to.
+
+```json
+{
+  "version": 1,
+  "generatedAt": "2026-03-02T09:30:00.000Z",
+  "timeZone": "Europe/Paris",
+  "limits": [
+    {
+      "provider": "codex",
+      "name": "Codex",
+      "accounts": 1,
+      "bankedResets": { "available": 1, "nextExpiresAt": "2026-03-20T00:00:00.000Z" },
+      "checkedAt": "2026-03-02T09:28:00.000Z",
+      "windows": [
+        {
+          "id": "weekly",
+          "kind": "weekly",
+          "label": "Weekly",
+          "remainingPercent": 64,
+          "pace": "under",
+          "paceRemainingPercent": 42,
+          "windowMinutes": 10080,
+          "resetsAt": "2026-03-05T08:00:00.000Z",
+          "resets": [{ "at": "2026-03-05T08:00:00.000Z", "restoresPercent": 36 }]
+        }
+      ]
+    }
+  ],
+  "days": [
+    {
+      "day": "2026-03-02",
+      "providers": [
+        {
+          "provider": "codex",
+          "name": "Codex",
+          "costUsd": 4.2,
+          "tokens": 1250000,
+          "inputTokens": 90000,
+          "outputTokens": 10000,
+          "cacheReadTokens": 1150000,
+          "cacheWriteTokens": 0
+        }
+      ]
+    }
+  ]
+}
+```
+
+Limits match **Usage → Limits**, with the accounts of one provider pooled:
+
+- `pace` is `ahead` when you use quota faster than time passes, `under` when slower, and `on` within 5 points. `paceRemainingPercent` is what would be left at an even pace. Both are `null` when the provider reports no reset time or window length, and for a session blocked by a spent weekly limit.
+- `resetsAt` is the next reset, preferring one that gives quota back. `resets` lists each account's reset with the share of the pool it restores. A time in the past means the reading predates that reset.
+- `bankedResets` counts the reset credits you can redeem in Tx Code.
+
+`days` runs oldest to newest, and is `null` while spend cannot be read. `tokens` is the sum of the four counts after it. `inputTokens` leaves out cached input, and `outputTokens` includes reasoning. Grok Build appears as `cursor`. Check `checkedAt` and `resetsAt` before trusting a limit: an old reading is still sent.
