@@ -4,21 +4,18 @@ Run Tx Code as a background user service on Linux, macOS, or Windows so your hos
 
 ## Manage the service
 
-Install the `t3` CLI first ([Command line](./install.md#command-line)), then run these commands on the host machine:
+Tx Code uses [manual updates](./updating.md). This build declines `t3 service install` and `t3 update`. The commands below manage an existing service on the host machine.
 
-| Task                                    | Command                                                   |
-| --------------------------------------- | --------------------------------------------------------- |
-| Set up access from other devices        | `t3 up`                                                   |
-| Check how other devices reach it        | `t3 status`                                               |
-| Install and start (or repair)           | `t3 service install`                                      |
-| Check status and log path               | `t3 service status`                                       |
-| Update to a newer release               | `t3 update`                                               |
-| Restart                                 | `t3 service restart`                                      |
-| Stop and remove from startup            | `t3 service uninstall`                                    |
-| Remove service, launcher, and downloads | `t3 uninstall` (keeps `~/.t3/userdata` and `service.env`) |
+| Task                                    | Command                                                       |
+| --------------------------------------- | ------------------------------------------------------------- |
+| Set up access from other devices        | `t3 up`                                                       |
+| Check how other devices reach it        | `t3 status`                                                   |
+| Check status and log path               | `t3 service status`                                           |
+| Restart                                 | `t3 service restart`                                          |
+| Stop and remove from startup            | `t3 service uninstall`                                        |
+| Remove service, launcher, and downloads | `t3 uninstall` (keeps `~/.txcode/userdata` and `service.env`) |
 
 - Pairing codes are never written to logs; run `t3 pair` or `t3 up` on the host to connect a device.
-- `t3 update` asks before restarting (pass `--yes` in scripts). Pin a version with `t3 update 0.0.42`, switch tracks with `--channel nightly`, or downgrade with `--allow-downgrade`.
 
 ## Local network access
 
@@ -26,7 +23,7 @@ New services bind to localhost only. Run `t3 up --lan` (sets `T3CODE_LAN=true` i
 
 ## Configure the service environment
 
-Add `KEY=VALUE` entries to `service.env` in your T3 home directory (`~/.t3/service.env` by default). Values are literal (quote spaces or `#`; no shell expansion) and survive installs and updates.
+Add `KEY=VALUE` entries to `service.env` in your Tx Code home directory (`~/.txcode/service.env` by default). Values are literal (quote spaces or `#`; no shell expansion) and survive installs and updates.
 
 ```dotenv
 T3CODE_PORT=3773
@@ -34,7 +31,7 @@ T3CODE_HOST=127.0.0.1
 ```
 
 - `PATH`, `T3CODE_HOME`, `T3_BOOT_SERVICE_UNIT`, and `T3_SERVICE_LAUNCHER_CONTEXT` cannot be overridden here.
-- Run `t3 service restart` after editing (and `chmod 600 ~/.t3/service.env` if it holds secrets).
+- Run `t3 service restart` after editing (and `chmod 600 ~/.txcode/service.env` if it holds secrets).
 
 ## Platform support
 
@@ -81,7 +78,7 @@ Run `t3 service status` on the host to see the log path and health checks:
 | `linger-disabled`                      | Run `sudo loginctl enable-linger "$(id -un)"` (or `ssh -t your-server '...'`), then retry setup as your normal user. Never run Tx Code as root. |
 | `linger-unavailable`                   | Check `loginctl show-user "$(id -un)" --property=Linger` and verify `systemd-logind`.                                                           |
 | `user-manager-unavailable`             | Run `systemctl --user status` in a login session to verify systemd user support.                                                                |
-| `service-disabled` / `service-stopped` | Check the log and `systemctl --user status t3code.service`, then run `t3 service install`.                                                      |
+| `service-disabled` / `service-stopped` | Check the log and `systemctl --user status txcode.service` on Linux.                                                                            |
 | `restart-pending`                      | Run `t3 service restart` to switch to the newly installed version.                                                                              |
 
 For T3 Connect issues, see [T3 Connect troubleshooting](./t3-connect-troubleshooting.md).
