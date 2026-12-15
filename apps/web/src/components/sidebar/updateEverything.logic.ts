@@ -362,6 +362,7 @@ export function collectChannelSwitchTargets(
       serverLabel: machine.label,
       selfUpdate,
       installation: config?.environment.capabilities.serverInstallation,
+      updatePolicy: config?.environment.updatePolicy,
       desktopAppUpdate: config !== null && supportsDesktopAppUpdate(config),
       targetVersion,
       ...(selfUpdate === "desktop-managed" ? { channel: release.channel } : {}),

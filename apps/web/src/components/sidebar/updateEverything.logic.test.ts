@@ -238,6 +238,7 @@ describe("collectChannelSwitchTargets", () => {
       ["current-desktop", "0.1.3", "latest", true],
     ]);
     expect(targets.every((target) => target.targetDatabaseMigration === 69)).toBe(true);
+    expect(targets.every((target) => target.updatePolicy?.distribution === "t3")).toBe(true);
     expect(skipped.map((entry) => [entry.label, entry.reason])).toEqual([
       ["newer-service", "run `t3 update --channel stable --allow-downgrade` there"],
       [
