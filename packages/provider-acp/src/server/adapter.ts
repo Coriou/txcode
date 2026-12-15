@@ -10227,7 +10227,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 return { action: "decline" } as const;
               }
               const nativeForm = flavor.extractElicitationForm?.(params);
-              // Tx fork: a flavor's own form dialect wins over the generic parser.
               const parsedForm =
                 nativeForm === undefined
                   ? parseElicitationForm(params.requestedSchema, params.message, {
