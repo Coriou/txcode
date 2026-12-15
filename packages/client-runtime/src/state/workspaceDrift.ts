@@ -12,8 +12,8 @@ export interface WorkspaceDriftMemberStatus {
 }
 
 /**
- * Why a workspace group is or is not in sync. Absence of `headOid` (pre-headOid
- * servers) is treated as unknown, never as a mismatch signal by itself.
+ * Servers may report headSha, the older Tx headOid, or neither. An unknown
+ * commit never establishes a mismatch by itself.
  */
 export type WorkspaceDriftVerdict =
   | { readonly kind: "not-applicable" } // fewer than two git-repo members
@@ -92,7 +92,7 @@ export function computeWorkspaceDrift(
       environmentId: member.environmentId,
       projectId: member.projectId,
       refName: status.refName,
-      headOid: status.headOid,
+      headOid: status.headSha ?? status.headOid,
       dirty: status.hasWorkingTreeChanges,
     });
   }

@@ -1644,10 +1644,7 @@ export const make = Effect.gen(function* () {
       hasPrimaryRemote: details.hasOriginRemote,
       isDefaultRef: details.isDefaultBranch,
       refName: details.branch,
-      ...("headOid" in details && details.headOid !== undefined
-        ? { headOid: details.headOid }
-        : {}),
-      ...(details.headSha ? { headSha: details.headSha } : {}),
+      ...(details.headSha ? { headSha: details.headSha, headOid: details.headSha } : {}),
       hasWorkingTreeChanges: details.hasWorkingTreeChanges,
       workingTree: details.workingTree,
       ...(details.branchChanges ? { branchChanges: details.branchChanges } : {}),

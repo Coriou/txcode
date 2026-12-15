@@ -4673,7 +4673,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       branch: refName,
       ...(headOid ? { headSha: headOid } : {}),
       upstreamRef,
-      ...(headOid !== null && headOid !== "(initial)" ? { headOid } : {}),
       hasWorkingTreeChanges,
       workingTree: {
         ...(repositoryPaths?.worktreeRoot ? { rootPath: repositoryPaths.worktreeRoot } : {}),
@@ -4727,7 +4726,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         hasPrimaryRemote: details.hasOriginRemote,
         isDefaultRef: details.isDefaultBranch,
         refName: details.branch,
-        ...(details.headOid !== undefined ? { headOid: details.headOid } : {}),
+        ...(details.headSha ? { headSha: details.headSha, headOid: details.headSha } : {}),
         hasWorkingTreeChanges: details.hasWorkingTreeChanges,
         workingTree: details.workingTree,
         hasUpstream: details.hasUpstream,

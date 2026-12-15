@@ -232,10 +232,7 @@ const VcsStatusLocalShape = {
   hasPrimaryRemote: Schema.Boolean,
   isDefaultRef: Schema.Boolean,
   refName: Schema.NullOr(GitRefName),
-  /**
-   * HEAD commit oid of the checked-out branch. Absent on servers predating
-   * this field; clients treat absence as unknown, never as mismatch evidence.
-   */
+  /** Fork-local alias for Tx clients predating headSha. */
   headOid: Schema.optional(Schema.String),
   headSha: Schema.optional(TrimmedNonEmptyString),
   hasWorkingTreeChanges: Schema.Boolean,

@@ -80,7 +80,7 @@ describe("computeWorkspaceDrift", () => {
   it("reports diverged when members sit on different commits of the same branch", () => {
     const members = [
       member(environmentA, 0, makeStatus({ headOid: "aaa" })),
-      member(environmentB, 1, makeStatus({ headOid: "bbb" })),
+      member(environmentB, 1, makeStatus({ headSha: "bbb", headOid: undefined })),
     ];
     const first = members[0];
     const second = members[1];
@@ -194,7 +194,7 @@ describe("computeWorkspaceDrift", () => {
   it("keeps unobserved commits distinct when known commits already disagree", () => {
     const members = [
       member(environmentA, 0, makeStatus({ headOid: "aaa" })),
-      member(environmentB, 1, makeStatus({ headOid: "bbb" })),
+      member(environmentB, 1, makeStatus({ headSha: "bbb", headOid: undefined })),
       member(environmentB, 2, makeStatus({ headOid: undefined })),
     ];
     const verdict = computeWorkspaceDrift(members);

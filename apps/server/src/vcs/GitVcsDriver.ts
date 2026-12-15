@@ -105,7 +105,6 @@ export interface GitStatusDetails {
   branch: string | null;
   headSha?: string;
   upstreamRef: string | null;
-  headOid?: string | undefined;
   hasWorkingTreeChanges: boolean;
   workingTree: VcsStatusResult["workingTree"];
   branchChanges?: VcsStatusResult["branchChanges"];

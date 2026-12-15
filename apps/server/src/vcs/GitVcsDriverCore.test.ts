@@ -10468,20 +10468,20 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
   );
 });
 
-it.effect("reports headOid equal to the real HEAD sha", () =>
+it.effect("reports headSha equal to the real HEAD sha", () =>
   Effect.gen(function* () {
     const driver = yield* GitVcsDriver.GitVcsDriver;
     const cwd = yield* makeTmpDir();
     yield* initRepoWithCommit(cwd);
 
     const details = yield* driver.statusDetailsLocal(cwd);
-    const expectedHeadOid = yield* git(cwd, ["rev-parse", "HEAD"]);
+    const expectedHeadSha = yield* git(cwd, ["rev-parse", "HEAD"]);
 
-    assert.equal(details.headOid, expectedHeadOid);
+    assert.equal(details.headSha, expectedHeadSha);
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("omits headOid when HEAD cannot be resolved", () =>
+it.effect("omits headSha when HEAD cannot be resolved", () =>
   Effect.gen(function* () {
     const driver = yield* GitVcsDriver.GitVcsDriver;
     const cwd = yield* makeTmpDir();
@@ -10491,8 +10491,8 @@ it.effect("omits headOid when HEAD cannot be resolved", () =>
     const details = yield* driver.statusDetailsLocal(cwd);
 
     assert.isTrue(details.isRepo);
-    assert.isUndefined(details.headOid);
-    assert.isFalse("headOid" in details);
+    assert.isUndefined(details.headSha);
+    assert.isFalse("headSha" in details);
   }).pipe(Effect.provide(layerTest)),
 );
 
