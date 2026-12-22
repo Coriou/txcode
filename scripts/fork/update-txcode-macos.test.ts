@@ -618,6 +618,16 @@ it("rolls back app and data, backs up the current state first, keeps its source,
     await fx.makeBackup(id, { version: latest });
   }
   await NodeFSP.writeFile(NodePath.join(fx.userdata, "statev2.sqlite-wal"), "stale wal");
+  const usageCaches = async (dir: string) =>
+    (await fx.ls(dir)).filter((name) => name.startsWith("usage-scan-cache"));
+  const currentCaches = ["usage-scan-cache-v22.json", "usage-scan-cache-v22.json.changes"];
+  for (const name of currentCaches) {
+    await NodeFSP.writeFile(NodePath.join(fx.userdata, name), "current usage");
+  }
+  await NodeFSP.writeFile(
+    NodePath.join(fx.backups, source, "userdata/usage-scan-cache-v18.json"),
+    "old usage",
+  );
 
   const result = await fx.run(["rollback", source, "--yes"]);
   expect(result.code, result.output).toBe(0);
@@ -656,6 +666,11 @@ it("rolls back app and data, backs up the current state first, keeps its source,
   expect(ids).toContain(source);
   expect(await fx.exists(NodePath.join(fx.backups, source, "app/Tx Code.app"))).toBe(true);
   const quarantine = ids[0]!;
+  expect(await usageCaches(fx.userdata)).toEqual(["usage-scan-cache-v18.json"]);
+  expect(await fx.read(NodePath.join(fx.userdata, "usage-scan-cache-v18.json"))).toBe("old usage");
+  expect(await usageCaches(NodePath.join(fx.backups, quarantine, "userdata"))).toEqual(
+    currentCaches,
+  );
   expect(
     await fx.read(NodePath.join(fx.backups, quarantine, "app/Tx Code.app/Contents/marker")),
   ).toBe("current app");
@@ -663,6 +678,7 @@ it("rolls back app and data, backs up the current state first, keeps its source,
 
   const undo = await fx.run(["rollback", quarantine, "--yes"]);
   expect(undo.code, undo.output).toBe(0);
+  expect(await usageCaches(fx.userdata)).toEqual(currentCaches);
   expect(await fx.read(NodePath.join(fx.apps, "Tx Code.app/Contents/marker"))).toBe("current app");
   expect(JSON.parse(await fx.read(NodePath.join(fx.userdata, "settings.json")))).toMatchObject({
     generation: "current",

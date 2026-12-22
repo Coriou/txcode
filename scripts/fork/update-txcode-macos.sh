@@ -24,8 +24,9 @@ Options:
   -h, --help      Show this help.
 
 Backups live in ~/Library/Application Support/txcode-desktop-backups; the newest 3
-are kept. They hold databases, settings, secrets, attachments, desktop storage and
-the previous app. Worktrees, logs and caches are never copied or changed.
+are kept. They hold databases, settings, secrets, attachments, usage history,
+desktop storage and the previous app. Worktrees, logs and other caches are never
+copied or changed.
 
 Exit codes: 0 done or up to date, 1 error, 2 usage, 3 cancelled, 4 Tx Code still
 running, 5 download or checksum failed, 6 safety check failed, 7 not enough space.
@@ -41,6 +42,14 @@ readonly databases=(statev2.sqlite state.sqlite)
 readonly userdata_entries=(settings.json client-settings.json desktop-settings.json
   connection-catalog.json saved-environments.json environment-id keybindings.json
   keybindings-migrations secrets themes attachments)
+# Each version reads its own usage cache and deletes older ones. It is the only record of usage
+# whose transcripts are gone, so an older app needs its own file back.
+usage_caches() {
+  local path
+  for path in "$1"/usage-scan-cache*.json "$1"/usage-scan-cache*.json.changes; do
+    [ ! -f "$path" ] || printf '%s\n' "${path##*/}"
+  done
+}
 # Electron storage the web client migrates: IndexedDB caches and localStorage drafts.
 readonly desktop_entries=("Local Storage" IndexedDB WebStorage "Local State" Preferences Cookies)
 
@@ -331,7 +340,7 @@ sources() {
     [ ! -f "$data1/userdata/$name" ] || printf '%s\n' "$data1/userdata/$name"
     [ ! -f "$data1/userdata/$name-wal" ] || printf '%s\n' "$data1/userdata/$name-wal"
   done
-  for name in "${userdata_entries[@]}"; do [ ! -e "$data1/userdata/$name" ] || printf '%s\n' "$data1/userdata/$name"; done
+  for name in "${userdata_entries[@]}" $(usage_caches "$data1/userdata"); do [ ! -e "$data1/userdata/$name" ] || printf '%s\n' "$data1/userdata/$name"; done
   for name in "${desktop_entries[@]}"; do [ ! -e "$data2/$name" ] || printf '%s\n' "$data2/$name"; done
 }
 measure_backup() {
@@ -381,7 +390,7 @@ snapshot_data() {
       sqlite3 -readonly "$src" "VACUUM INTO '$(sql_string "$backup/userdata/$name")'"
     fi
   done
-  for name in "${userdata_entries[@]}"; do [ ! -e "$data1/userdata/$name" ] || copy "$data1/userdata/$name" "$backup/userdata/$name"; done
+  for name in "${userdata_entries[@]}" $(usage_caches "$data1/userdata"); do [ ! -e "$data1/userdata/$name" ] || copy "$data1/userdata/$name" "$backup/userdata/$name"; done
   for name in "${desktop_entries[@]}"; do [ ! -e "$data2/$name" ] || copy "$data2/$name" "$backup/desktop/$name"; done
   info 'Verifying the backup (reads every database page; large databases take a minute).'
   for name in "${databases[@]}"; do
@@ -396,12 +405,17 @@ snapshot_data() {
   info "Backup ${backup##*/} verified."
 }
 restore_data() {
-  local from=$1 name
+  local from=$1 name saved_caches
+  saved_caches=$(usage_caches "$from/userdata")
+  # Backups made before the caches were kept have none; the live ones then stay.
+  if [ -n "$saved_caches" ]; then
+    for name in $(usage_caches "$data1/userdata"); do rm -f "$data1/userdata/$name"; done
+  fi
   for name in "${databases[@]}"; do
     rm -f "$data1/userdata/$name" "$data1/userdata/$name-wal" "$data1/userdata/$name-shm" "$data1/userdata/$name-journal"
   done
   mkdir -p "$data1/userdata" "$data2"
-  for name in "${databases[@]}" "${userdata_entries[@]}"; do
+  for name in "${databases[@]}" "${userdata_entries[@]}" $saved_caches; do
     rm -rf "${data1:?}/userdata/$name"
     [ ! -e "$from/userdata/$name" ] || copy "$from/userdata/$name" "$data1/userdata/$name"
   done
