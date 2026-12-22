@@ -7,8 +7,23 @@ permissions:
   contents: read
 
 jobs:
-  disk:
+  plan:
     if: github.repository == 'Coriou/txcode'
+    runs-on: ubuntu-24.04
+    outputs:
+      jobs: ${{ steps.plan.outputs.JOBS }}
+      package: ${{ steps.plan.outputs.PACKAGE }}
+    steps:
+      - id: plan
+        run: |
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/.github/tx-macos/targets" > targets
+          source targets
+          echo "JOBS=$JOBS" >> "$GITHUB_OUTPUT"
+          echo "PACKAGE=$PACKAGE" >> "$GITHUB_OUTPUT"
+
+  disk:
+    needs: plan
+    if: contains(needs.plan.outputs.jobs, 'disk')
     strategy:
       fail-fast: false
       matrix:
@@ -51,3 +66,122 @@ jobs:
           file.write_text(code.replace(step, 'globalThis.beginStep?.(id);\n' + step + '\nglobalThis.endStep?.(id);'))
           PY
           vp exec node disk.mjs
+
+  build:
+    needs: plan
+    if: contains(needs.plan.outputs.jobs, 'build')
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - &checkout
+        name: Fetch verification scripts and requested commit
+        run: |
+          git init .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git archive FETCH_HEAD .github/tx-macos | tar -xf - -C "$RUNNER_TEMP"
+          ci="$RUNNER_TEMP/.github/tx-macos"
+          source "$ci/targets"
+          if [[ "$BUILD_SHA" == push ]]; then BUILD_SHA=$GITHUB_SHA; fi
+          if [[ "$BUILD_SHA" != "$GITHUB_SHA" ]]; then git fetch --no-tags --depth=1 origin "$BUILD_SHA"; fi
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git checkout --detach "$BUILD_SHA"
+          echo "TX_CI=$ci" >> "$GITHUB_ENV"
+          echo "TX_SHA=$BUILD_SHA" >> "$GITHUB_ENV"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "BASE_VERSION=$BASE_VERSION" >> "$GITHUB_ENV"
+          echo "PACKAGE=$PACKAGE" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/proof"
+          df -h .
+      - &tools
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+      - &install
+        run: vp install --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+      - name: Build unsigned Intel package
+        run: |
+          env -u GITHUB_REPOSITORY -u T3CODE_DESKTOP_UPDATE_REPOSITORY T3CODE_DESKTOP_SIGNED=false \
+            vp run dist:desktop:dmg:x64 --build-version "$VERSION" --output-dir "$RUNNER_TEMP/out"
+          cd "$RUNNER_TEMP/out"
+          shasum -a 256 "Tx-Code-$VERSION-x64.dmg" > SHA256SUMS
+          cat SHA256SUMS
+      - run: bash "$TX_CI/package.sh" smoke
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: intel-dmg
+          path: |
+            ${{ runner.temp }}/out/*.dmg
+            ${{ runner.temp }}/out/SHA256SUMS
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - &proof
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: smoke-${{ github.job }}
+          path: ${{ runner.temp }}/proof
+          retention-days: 1
+          if-no-files-found: error
+
+  smoke26:
+    needs: build
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *tools
+      - &scripts
+        run: vp install --frozen-lockfile --filter=@t3tools/scripts...
+      - &download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: intel-dmg
+          path: ${{ runner.temp }}/out
+      - run: bash "$TX_CI/package.sh" smoke
+      - *proof
+
+  tests:
+    needs: plan
+    if: contains(needs.plan.outputs.jobs, 'tests')
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *tools
+      - *install
+      - run: vp test run scripts/fork/update-txcode-macos.test.ts apps/desktop/src apps/server/src/usage/UsageFeed.test.ts
+
+  published:
+    needs: plan
+    if: needs.plan.outputs.package == 'published'
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [feed]
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *tools
+      - *scripts
+      - if: contains(needs.plan.outputs.jobs, matrix.task)
+        run: bash "$TX_CI/package.sh" "${{ matrix.task }}"
+
+  candidate:
+    needs: [plan, build]
+    if: needs.plan.outputs.package == 'built'
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [feed, rehearsal]
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *tools
+      - *scripts
+      - *download
+      - run: bash "$TX_CI/package.sh" "${{ matrix.task }}"
