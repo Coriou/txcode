@@ -381,7 +381,11 @@ snapshot_data() {
   mkdir "$backup/userdata" "$backup/desktop"
   for name in "${databases[@]}"; do
     src="$data1/userdata/$name"
-    [ -f "$src" ] || continue
+    if [ ! -f "$src" ]; then
+      # Its WAL can hold committed changes, and a rollback would delete it.
+      [ ! -s "$src-wal" ] || die $E_SAFETY "$name is missing but its write-ahead log is not. Nothing was replaced. Keep Tx Code closed and investigate before going on."
+      continue
+    fi
     if [ "$clone" = 1 ]; then
       cp -c "$src" "$backup/userdata/$name"
       # -shm is a rebuildable index and is not part of the database.

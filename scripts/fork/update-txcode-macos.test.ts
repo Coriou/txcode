@@ -552,6 +552,19 @@ it("keeps the old app when backup verification fails, then cleans up that backup
   expect(await fx.backupIds()).not.toContain(incomplete);
 });
 
+it("refuses to go on when a database is missing but its write-ahead log is not", async () => {
+  await using fx = await fixture({ installed: "Tx Code.app", state: true });
+  fx.closeDatabases();
+  const wal = NodePath.join(fx.userdata, "statev2.sqlite-wal");
+  await NodeFSP.rm(NodePath.join(fx.userdata, "statev2.sqlite"));
+  await NodeFSP.writeFile(wal, "committed changes");
+  const result = await fx.run(["--yes"]);
+  expect(result.code, result.output).toBe(6);
+  expect(result.output).toContain("statev2.sqlite is missing but its write-ahead log is not");
+  expect(await fx.read(wal)).toBe("committed changes");
+  expect(await fx.read(NodePath.join(fx.apps, "Tx Code.app/Contents/marker"))).toBe("current app");
+});
+
 it("keeps the previous app in place when staging the new app fails", async () => {
   await using fx = await fixture({ installed: "Tx Code.app" });
   const result = await fx.run(["--yes"], { env: { FIXTURE_COPY_FAILURE: "1" } });
