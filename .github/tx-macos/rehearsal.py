@@ -70,13 +70,34 @@ def seed(path):
                 created_at,updated_at,payload_json,provider_instance_id)
                 VALUES (?,?,?,'codex','full-access','default',?,?,?,'codex')""",
                 (t, p, t, thread["createdAt"], thread["updatedAt"], json.dumps(thread)))
+            run = dict(id=f"run-{i}", threadId=t, ordinal=1, providerInstanceId="codex",
+                       modelSelection=thread["modelSelection"], providerThreadId=None,
+                       userMessageId=f"{t}-00000", rootNodeId=None, activeAttemptId=None,
+                       requestedAt=stamp, startedAt=stamp, completedAt=stamp,
+                       status="completed", checkpointId=None, contextHandoffId=None)
+            db.execute(f"""INSERT INTO {prefix}runs
+                (run_id,thread_id,ordinal,provider,provider_instance_id,status,requested_at,completed_at,payload_json)
+                VALUES (?,?,1,'codex','codex','completed',?,?,?)""",
+                (run["id"], t, stamp, stamp, json.dumps(run)))
+            if i >= 6:
+                child = dict(id=f"child-{i}", threadId=parent, runId=f"run-{i-6}",
+                             parentNodeId=f"node-{i-6}", origin="app_owned", createdBy="agent",
+                             driver="codex", providerInstanceId="codex", providerThreadId=None,
+                             childThreadId=t, nativeTaskRef=None, prompt="sample", title=t, model=None,
+                             completionDelivery=dict(state="delivered", observedByRunId=None),
+                             status="completed", result="done", startedAt=stamp, completedAt=stamp, updatedAt=stamp)
+                db.execute(f"""INSERT INTO {prefix}subagents
+                    (subagent_id,thread_id,run_id,parent_node_id,provider,child_thread_id,origin,status,
+                     started_at,completed_at,updated_at,payload_json,driver,provider_instance_id,completion_delivery_state)
+                    VALUES (?,?,?,?,'codex',?,'app_owned','completed',?,?,?,?,'codex','codex','delivered')""",
+                    (child["id"], parent, child["runId"], child["parentNodeId"], t, stamp, stamp, stamp, json.dumps(child)))
             for n in range(3000 if i == 0 else 8):
                 mid = f"{t}-{n:05}"
                 when = f"2026-10-27T10:{n // 60:02}:{n % 60:02}.000Z"
                 files = [dict(type="file", id=attachment, name="sample.txt", sizeBytes=7,
                               mimeType="text/plain")] if not i and not n else []
                 text = f"Example {n}"
-                shared = dict(threadId=t, runId=None, nodeId=None, createdBy="user",
+                shared = dict(threadId=t, runId=run["id"] if not n else None, nodeId=None, createdBy="user",
                               creationSource="server", text=text, attachments=files, updatedAt=when)
                 message = dict(shared, id=mid, role="user", streaming=False, createdAt=when)
                 item = dict(shared, id="item-" + mid, ordinal=n+1, type="user_message",
@@ -84,12 +105,12 @@ def seed(path):
                             providerThreadId=None, providerTurnId=None, parentItemId=None,
                             nativeItemRef=None, messageId=mid, inputIntent="turn_start")
                 db.execute(f"""INSERT INTO {prefix}messages
-                    (message_id,thread_id,role,streaming,created_at,updated_at,payload_json,search_text)
-                    VALUES (?,?,'user',0,?,?,?,?)""", (mid, t, when, when, json.dumps(message), text))
+                    (message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json,search_text)
+                    VALUES (?,?,?,'user',0,?,?,?,?)""", (mid, t, shared['runId'], when, when, json.dumps(message), text))
                 db.execute(f"""INSERT INTO {prefix}turn_items
-                    (turn_item_id,thread_id,ordinal,type,status,updated_at,payload_json)
-                    VALUES (?,?,?,'user_message','completed',?,?)""",
-                    (item["id"], t, n+1, when, json.dumps(item)))
+                    (turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json)
+                    VALUES (?,?,?,?,'user_message','completed',?,?)""",
+                    (item["id"], t, shared["runId"], n+1, when, json.dumps(item)))
 
 
 def snapshot(path, expected):
@@ -106,7 +127,8 @@ def snapshot(path, expected):
             "projects": "SELECT project_id,title,workspace_root FROM projection_projects ORDER BY project_id",
             "messages": f"SELECT thread_id,message_id,role,payload_json FROM {prefix}messages ORDER BY thread_id,created_at,message_id",
             "items": f"SELECT thread_id,ordinal,turn_item_id,payload_json FROM {prefix}turn_items ORDER BY thread_id,ordinal,turn_item_id",
-            "runs": f"SELECT thread_id,run_id,ordinal,status FROM {prefix}runs ORDER BY thread_id,ordinal",
+            "children": f"SELECT subagent_id,thread_id,child_thread_id,status,completion_delivery_state,payload_json FROM {prefix}subagents ORDER BY subagent_id",
+            "runs": f"SELECT thread_id,run_id,ordinal,status,payload_json FROM {prefix}runs ORDER BY thread_id,ordinal",
             "tasks": """SELECT task_id,title,prompt,enabled,schedule_json,project_id,thread_id,
                 workspace_strategy_json,model_selection_json,runtime_mode,interaction_mode,thread_mode,
                 next_run_at,last_run_at,last_run_status,run_count FROM scheduled_tasks ORDER BY task_id""",
@@ -138,16 +160,37 @@ def start(app, home, interrupt=False):
     with (home / "server.log").open("wb") as out:
         process = subprocess.Popen(args, cwd=home, env=env, stdout=out, stderr=out)
         try:
-            if interrupt:
-                assert process.wait(timeout=90) != 0
-                return
             deadline = time.monotonic() + 90
+            if interrupt:
+                path = home / ".txcode/userdata/statev2.sqlite"
+                with database(path) as db:
+                    db.execute("PRAGMA busy_timeout=0")
+                    while time.monotonic() < deadline:
+                        assert process.poll() is None
+                        step = db.execute("SELECT max(migration_id) FROM effect_sql_migrations").fetchone()[0]
+                        assert step <= 138, step
+                        if step == 138:
+                            try:
+                                db.execute("BEGIN IMMEDIATE")
+                                db.rollback()
+                            except sqlite3.OperationalError as error:
+                                assert "locked" in str(error)
+                                process.kill()
+                                assert process.wait(timeout=10) < 0
+                                print("Interrupted active writer after migration 138")
+                                return
+                        time.sleep(0.05)
+                    raise TimeoutError("migration 139")
             while time.monotonic() < deadline:
                 assert process.poll() is None, process.returncode
                 try:
                     with urllib.request.urlopen("http://127.0.0.1:4556/api/auth/session", timeout=10) as response:
                         assert response.status == 200
                         return
+                except urllib.error.HTTPError as error:
+                    if error.code != 503:
+                        raise
+                    time.sleep(0.5)
                 except urllib.error.URLError:
                     time.sleep(0.5)
             raise TimeoutError("packaged server")
@@ -217,10 +260,13 @@ exec /usr/bin/curl "${args[@]}"'''}
         compare(backup / "userdata/statev2.sqlite", 133, baseline)
         installed, = apps.glob("*.app")
         assert info(installed)["CFBundleShortVersionString"] == version
-        # Force one transaction to abort. A second boot must resume at that migration.
+        # Hold the transaction open long enough to interrupt the actual writer.
         with database(data) as db:
             db.execute("""CREATE TRIGGER interrupt BEFORE INSERT ON effect_sql_migrations
-                WHEN NEW.migration_id=139 BEGIN SELECT RAISE(ABORT,'fixture interrupt'); END""")
+                WHEN NEW.migration_id=139 BEGIN
+                  SELECT sum(x) FROM (WITH RECURSIVE seq(x) AS
+                  (VALUES(0) UNION ALL SELECT x+1 FROM seq WHERE x<20000000) SELECT x FROM seq);
+                END""")
         start(installed, home, interrupt=True)
         compare(data, 138, baseline)
         with database(data) as db:

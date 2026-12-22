@@ -51,6 +51,8 @@ def get(port, endpoint):
             "Tailscale-User-Login": "fixture",
         })
         response = connection.getresponse()
+        if response.status == 503:
+            raise ConnectionRefusedError("still starting")
         assert response.status == 200, response.status
         return response.read()
     finally:

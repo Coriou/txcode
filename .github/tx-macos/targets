@@ -5,6 +5,6 @@ BASE_VERSION=0.1.16-nightly.20261209.5954
 PACKAGE=published
 SCHEMA=147
 RESTART_SHA=e20cbbab2f50f20920f709a6f86d21f396755a7e
-JOBS="shortcuts child restart"
+JOBS="build tests feed rehearsal"
 WEB_BASE=4e413bb4839c93857493776e288ad168bac94407
 SIZES='[{"os":"macos-15-intel","mb":14000}]'

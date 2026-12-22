@@ -102,7 +102,10 @@ jobs:
       - &install
         run: vp install --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
       - name: Build unsigned Intel package
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
         run: |
+          xcodebuild -version
           export TMPDIR="$(cd "$TMPDIR" && pwd -P)"
           env -u GITHUB_REPOSITORY -u T3CODE_DESKTOP_UPDATE_REPOSITORY T3CODE_DESKTOP_SIGNED=false \
             vp run dist:desktop:dmg:x64 --build-version "$VERSION" --output-dir "$RUNNER_TEMP/out"
@@ -153,7 +156,9 @@ jobs:
       - *checkout
       - *tools
       - *install
-      - run: vp test run scripts/fork/update-txcode-macos.test.ts apps/server/src/usage/UsageFeed.test.ts $(git ls-files 'apps/desktop/src/*.test.ts' 'apps/desktop/src/*.test.tsx')
+      - run: |
+          export TMPDIR="$(cd "$TMPDIR" && pwd -P)"
+          vp test run --maxWorkers=2 scripts/fork/update-txcode-macos.test.ts apps/server/src/usage/UsageFeed.test.ts $(git ls-files 'apps/desktop/src/*.test.ts' 'apps/desktop/src/*.test.tsx')
 
   published:
     needs: plan
