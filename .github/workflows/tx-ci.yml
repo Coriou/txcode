@@ -1,0 +1,123 @@
+name: Tx Linux
+
+on:
+  push:
+    branches: ["tx/**"]
+    paths-ignore:
+      - .github/workflows/tx-macos.yml
+      - .github/tx-macos/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tx-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BASE: f2f51161e6f3b92829090318c50033f2956eb2d3
+  UPSTREAM: dae274ea78fb8dec8b156846eb5f3685ebf1001e
+
+jobs:
+  plan:
+    if: github.repository == 'Coriou/txcode'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - name: Read the pushed workflow and select the source tree
+        run: &checkout |
+          set -euo pipefail
+          echo "started=$(date +%s)" >> "$GITHUB_ENV"
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git sparse-checkout set --no-cone '/.github/tx/'
+          git fetch --no-tags --filter=blob:none --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          cp -r .github/tx "$RUNNER_TEMP/tx"
+          bash "$RUNNER_TEMP/tx/checkout.sh"
+      - id: plan
+        run: python3 "$RUNNER_TEMP/tx/shards.py"
+      - name: Measurements
+        if: always()
+        run: &metrics |
+          touch "$RUNNER_TEMP/done"
+          if test -s "$RUNNER_TEMP/peak"; then
+            read -r disk free rss < "$RUNNER_TEMP/peak"
+            echo "Elapsed $(( $(date +%s) - started )) s, peak disk +$disk MiB, minimum free $free MiB, peak aggregate RSS $rss MiB (2 s samples)." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+  linux:
+    needs: plan
+    name: ${{ matrix.job }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 15
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      JOB: ${{ matrix.job }}
+      VITEST_MAX_WORKERS: "2"
+    steps:
+      - name: Check out source
+        run: *checkout
+      - name: Install system libraries
+        if: matrix.job == 'changed' || matrix.job == 'build' || startsWith(matrix.job, 'packages')
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get install -y libsecret-1-dev pkg-config xvfb sqlite3 gawk
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --frozen-lockfile
+          save-pnpm-store: ${{ matrix.job == 'check' }}
+      - name: Verify the selected toolchain
+        run: |
+          node --version
+          test "$(node -p process.versions.node)" = "$(jq -r .engines.node package.json)"
+          jq -r .packageManager package.json
+          echo "electron=$(node -p "require('./apps/desktop/node_modules/electron/package.json').version")" >> "$GITHUB_ENV"
+          echo "chromium=$(node -p "require('./apps/web/node_modules/playwright/package.json').version")" >> "$GITHUB_ENV"
+      - name: Cache Electron
+        if: &electron matrix.job == 'check' || matrix.job == 'build' || matrix.job == 'changed' || startsWith(matrix.job, 'packages')
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ env.electron }}
+      - name: Install Electron
+        if: *electron
+        run: vp run --filter @t3tools/desktop ensure:electron
+      - name: Cache Chromium
+        if: &chromium matrix.job == 'build' || matrix.job == 'changed' || startsWith(matrix.job, 'server') || startsWith(matrix.job, 'browser')
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ env.chromium }}
+      - name: Install Chromium
+        if: *chromium
+        run: |
+          node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+          browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
+          test -n "$browser"
+          if ldd "$browser" | grep '=> not found'; then
+            node apps/web/node_modules/playwright/cli.js install-deps chromium
+          fi
+          if [[ $JOB == server-* || $JOB == changed ]]; then
+            # Give only this Playwright binary the user namespace Chrome's sandbox needs.
+            profile=/etc/apparmor.d/t3-chrome-headless-shell
+            sudo tee "$profile" >/dev/null <<EOF
+            abi <abi/4.0>,
+            include <tunables/global>
+            profile t3-chrome-headless-shell $browser flags=(unconfined) {
+              userns,
+            }
+          EOF
+            sudo apparmor_parser -r "$profile"
+            echo "T3CODE_TEST_HEADLESS_SHELL=$browser" >> "$GITHUB_ENV"
+          fi
+      - name: Run checks
+        run: bash "$RUNNER_TEMP/tx/run.sh"
+      - name: Measurements
+        if: always()
+        run: *metrics
