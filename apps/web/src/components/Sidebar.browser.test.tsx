@@ -50,8 +50,14 @@ import {
   useServerConfigEnvironmentIds,
 } from "../state/entities";
 import { projectFaviconUrlAtom } from "../state/assets";
-import { useEnvironmentIdentities } from "../state/environments";
+import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  useEnvironmentsWithScope,
+} from "../state/session";
 import { useShellStreamLive } from "../state/shell";
+import { canMoveThreadWorkspace, openThreadWorkspaceDialog } from "../state/threadWorkspace";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -78,6 +84,7 @@ vi.mock("../hooks/useNowMinute", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
 vi.mock("./sidebar/SidebarThreadRow", { spy: true });
 vi.mock("../state/session", { spy: true });
+vi.mock("../state/threadWorkspace", { spy: true });
 vi.mock("../state/use-orchestration-command", { spy: true });
 vi.mock("../localApi", { spy: true });
 vi.mock("../state/terminalSessions", { spy: true });
@@ -1777,5 +1784,107 @@ describe("sidebar thread project name", () => {
     await expect
       .element(screen.getByRole("button", { name: "Thread 0, storefront" }))
       .toBeInTheDocument();
+  });
+});
+
+// Fork-local: boring mode lists pins above the project folders.
+describe("pinned threads above project folders", () => {
+  it("reorders among the pins and still moves onto another project's folder", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+
+    const [alpha, beta] = [project("alpha"), project("beta")];
+    const pins = ["bn", "cn", "dn"].map((pinOrderKey, index) => ({
+      ...threadShell(alpha.id, index),
+      pinnedAt: "2026-01-01T00:00:00.000Z",
+      pinOrderKey,
+    }));
+    const environmentIds = new Set([alpha.environmentId]);
+    const command = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
+    const mocks = [
+      vi.mocked(useProjects).mockReturnValue([alpha, beta]),
+      vi
+        .mocked(useQuietThreadShells)
+        .mockReturnValue([...pins, threadShell(alpha.id, 3), threadShell(beta.id, 4)]),
+      vi.mocked(useThreadRouteTarget).mockReturnValue(null),
+      vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(environmentIds),
+      vi.mocked(useConnectedEnvironmentIds).mockReturnValue([alpha.environmentId]),
+      vi.mocked(useEnvironmentsWithScope).mockReturnValue(environmentIds),
+      vi.mocked(readEnvironmentScope).mockReturnValue(true),
+      vi.mocked(useEnvironmentScope).mockReturnValue(true),
+      vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true),
+      vi.mocked(useOrchestrationCommand).mockReturnValue(command),
+      vi.mocked(canMoveThreadWorkspace).mockReturnValue(true),
+      vi.mocked(openThreadWorkspaceDialog).mockReturnValue(undefined),
+    ];
+    stack.defer(() => {
+      for (const mock of mocks) mock.mockReset();
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const refs = pins.map((pin) => scopeThreadRef(pin.environmentId, pin.id));
+    const row = (index: number) =>
+      screen.container.querySelector<HTMLElement>(
+        `[data-sidebar-row="${scopedThreadKey(refs[index]!)}"]`,
+      )!;
+    await expect.element(page.elementLocator(row(2))).toBeVisible();
+    const folder = screen
+      .getByRole("button", { name: /beta/ })
+      .elements()
+      .find((element) => element.matches("[data-project-folder]"))!;
+
+    const drag = async (from: HTMLElement, to: Element, edge: "top" | "middle") => {
+      const start = from.getBoundingClientRect();
+      const end = to.getBoundingClientRect();
+      const x = start.x + 40;
+      const startY = start.y + start.height / 2;
+      const endY = end.y + (edge === "top" ? 2 : end.height / 2);
+      const send = (target: EventTarget, type: string, y: number, buttons: number) =>
+        act(() => {
+          target.dispatchEvent(
+            new PointerEvent(type, {
+              bubbles: true,
+              cancelable: true,
+              isPrimary: true,
+              pointerId: 1,
+              button: 0,
+              buttons,
+              clientX: x,
+              clientY: y,
+            }),
+          );
+        });
+      await send(from, "pointerdown", startY, 1);
+      for (const step of [0.25, 0.5, 0.75, 1])
+        await send(document, "pointermove", startY + (endY - startY) * step, 1);
+      await send(document, "pointerup", endY, 0);
+    };
+
+    const tops = () => pins.map((_, index) => row(index).getBoundingClientRect().top);
+    const home = tops();
+    await drag(row(0), folder, "middle");
+    expect(openThreadWorkspaceDialog).toHaveBeenCalledExactlyOnceWith(refs[0], "project", beta.id);
+    expect(command).not.toHaveBeenCalled();
+
+    // The lifted row slides home first, and a drag aimed at it mid-way lands elsewhere.
+    await expect.poll(tops).toEqual(home);
+    await drag(row(2), row(0), "top");
+    await expect.poll(() => command.mock.calls.length).toBe(1);
+    const { input } = command.mock.calls[0]![0];
+    expect(input.threadId).toBe(pins[2]!.id);
+    expect(input.orderKey < "bn").toBe(true);
+    await expect
+      .poll(() => row(2).getBoundingClientRect().top < row(0).getBoundingClientRect().top)
+      .toBe(true);
   });
 });
