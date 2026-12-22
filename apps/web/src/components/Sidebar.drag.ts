@@ -107,10 +107,19 @@ export function createSidebarCollisionDetection(
   options: {
     items?: readonly SidebarListItem[];
     activationY?: number | null;
+    /** Fork-local: project folders own the rows below the pins, so only pinned rows are slots. */
+    pinnedOnly?: boolean;
   } = {},
 ): CollisionDetection {
   const validity = new Map<string, boolean>();
   const { items, activationY } = options;
+  const pinnedIds = options.pinnedOnly
+    ? new Set<string | number>(
+        items?.flatMap((item) =>
+          item.kind !== "marker" && item.section === "pinned" ? [sidebarListItemId(item)] : [],
+        ),
+      )
+    : null;
   const dividerId = sidebarMarkerId("pinned-divider");
   const divider = items?.findIndex((item) => sidebarListItemId(item) === dividerId) ?? -1;
   const shelf = items?.findIndex(isShelfHeader) ?? -1;
@@ -135,6 +144,14 @@ export function createSidebarCollisionDetection(
     };
     if (items && source?.kind === "group")
       return [{ id: groupDragOver(items, source, args, valid) }];
+    if (pinnedIds) {
+      return closestCenter({
+        ...args,
+        droppableContainers: args.droppableContainers.filter(
+          ({ id }) => id === active.id || (pinnedIds.has(id) && valid(String(id))),
+        ),
+      }).slice(0, 1);
+    }
     if (items && pointer && boundary && source && divider >= 0) {
       section ??= source.section === "pinned" ? "pinned" : "active";
       // Scroll moves the pointer through the list too. Opening a gap moves only the label.
@@ -180,6 +197,8 @@ export function createSidebarCollisionDetection(
 export function createSidebarSortingStrategy(input: {
   items: readonly SidebarListItem[];
   enabled?: boolean;
+  /** Fork-local: rows below the pins sit in project folders, which a pinned drag never shifts. */
+  pinnedOnly?: boolean;
   settledOrder: readonly string[];
   settledExpanded: boolean;
   settledVisibleCount?: number;
@@ -362,6 +381,12 @@ export function createSidebarSortingStrategy(input: {
       top += heights[projectedIndex]! + 1;
     }
     result[activeIndex] = stationary;
+    if (input.pinnedOnly) {
+      const divider = items.findIndex(
+        (item) => item.kind === "marker" && item.marker === "pinned-divider",
+      );
+      return result.map((offset, index) => (index < divider ? offset : stationary));
+    }
     return result;
   }
 
