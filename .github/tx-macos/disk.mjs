@@ -17,10 +17,13 @@ const free = () => {
 };
 const target = Math.min(Number(process.env.MB) * 1e6, Math.floor((free() - 2e9) / 2));
 assert(target > 400e6);
-await Effect.runPromise(runMigrations({ toMigrationInclusive: 133 }).pipe(
-  Effect.provide(Client.layer({ filename: path })),
-));
-populate(path, target);
+if (process.env.SEED_ONLY || Number(process.env.MB) !== 14000 || process.platform !== "darwin") {
+  await Effect.runPromise(runMigrations({ toMigrationInclusive: 133 }).pipe(
+    Effect.provide(Client.layer({ filename: path })),
+  ));
+  populate(path, target);
+  if (process.env.SEED_ONLY) process.exit(0);
+}
 const bytes = statSync(path).size;
 const before = free();
 if (process.platform === "darwin") {

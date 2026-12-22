@@ -25,17 +25,15 @@ jobs:
           echo "JOBS=$JOBS" >> "$GITHUB_OUTPUT"
           echo "PACKAGE=$PACKAGE" >> "$GITHUB_OUTPUT"
 
-  disk:
+  # Random inserts on Intel take longer than the entire migration benchmark.
+  seed:
     needs: plan
-    if: contains(needs.plan.outputs.jobs, 'disk')
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.plan.outputs.sizes) }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    if: contains(needs.plan.outputs.jobs, 'disk') && contains(needs.plan.outputs.sizes, '14000')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
-      - name: Fetch probe and migration source without credentials
+      - &migration-source
+        name: Fetch probe and migration source without credentials
         run: |
           git init .
           git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
@@ -44,12 +42,52 @@ jobs:
           git fetch --depth=1 --no-tags https://github.com/pingdotgg/t3code.git "$DISK_SHA"
           git sparse-checkout set --no-cone '/*' '!/.repos/'
           git checkout --detach "$DISK_SHA"
-      - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
+      - &migration-tools
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
         with:
           node-version-file: package.json
           cache: false
           run-install: false
-      - run: vp install --frozen-lockfile --filter=t3...
+      - &migration-install
+        run: vp install --frozen-lockfile --filter=t3...
+      - name: Generate the large synthetic schema 133 profile
+        run: |
+          cd apps/server
+          cp "$RUNNER_TEMP/.github/tx-macos/"{disk,populate}.mjs .
+          MB=14000 SEED_ONLY=1 vp exec node disk.mjs
+          cd "$RUNNER_TEMP"
+          test ! -s sample.sqlite-wal
+          gzip -1 sample.sqlite
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: synthetic-133
+          path: ${{ runner.temp }}/sample.sqlite.gz
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  disk:
+    needs: [plan, seed]
+    if: "!cancelled() && contains(needs.plan.outputs.jobs, 'disk') && needs.seed.result != 'failure'"
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.sizes) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - *migration-source
+      - *migration-tools
+      - *migration-install
+      - if: runner.os == 'macOS' && matrix.mb == 14000
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: synthetic-133
+          path: ${{ runner.temp }}
+      - if: runner.os == 'macOS' && matrix.mb == 14000
+        run: |
+          gzip -dc "$RUNNER_TEMP/sample.sqlite.gz" > "$RUNNER_TEMP/sample.sqlite"
+          sync
       - name: Profile upgrade
         env:
           MB: ${{ matrix.mb }}
