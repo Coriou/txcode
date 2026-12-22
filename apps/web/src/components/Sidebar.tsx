@@ -1671,9 +1671,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         exclude === undefined ? { now: at } : { now: at, exclude },
       ),
       spacingMinutes:
-        (environmentId === null
-          ? undefined
-          : readEnvironmentSnoozeSpacingMinutes(environmentId)) ??
+        (environmentId === null ? undefined : readEnvironmentSnoozeSpacingMinutes(environmentId)) ??
         DEFAULT_SERVER_SETTINGS.snoozeSpacingMinutes,
     };
   };

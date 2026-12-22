@@ -31,7 +31,11 @@
   "1d2cdba7f33a334f": "Nie udało się uruchomić backendu WSL",
   "b9797154efd87835": "Przechodzimy na backend Windows, aby Tx Code mógł się otworzyć. Po naprawieniu dystrybucji WSL włącz ponownie backend WSL w Ustawienia > Udostępnianie i dostęp.",
   "c34068a47b0e0fc6": "Inny serwer Tx Code korzysta z tego katalogu danych albo jest dla niego skonfigurowana starsza usługa w tle. Zatrzymaj serwer lub użyj CLI Tx Code, aby wykonać `t3 service uninstall` z `--base-dir` wskazującym katalog domowy usługi. Następnie otwórz Tx Code ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem.",
-  "a2c17cc515392626": ["Inny serwer Tx Code korzysta z tego katalogu danych albo jest dla niego skonfigurowana starsza usługa w tle. Zatrzymaj serwer lub użyj CLI Tx Code, aby wykonać `t3 service uninstall` z `", ["flag"], "`. Następnie otwórz Tx Code ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."],
+  "a2c17cc515392626": [
+    "Inny serwer Tx Code korzysta z tego katalogu danych albo jest dla niego skonfigurowana starsza usługa w tle. Zatrzymaj serwer lub użyj CLI Tx Code, aby wykonać `t3 service uninstall` z `",
+    ["flag"],
+    "`. Następnie otwórz Tx Code ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
+  ],
   "f3889e6a64724a74": ["Usługa w tle Tx Code korzysta z tego katalogu domowego T3 (PID ", ["pid"], ", port ", ["port"], ", wersja ", ["version"], "). Zatrzymaj ją poleceniem `", ["command"], "`, a następnie otwórz Tx Code ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."],
   "faae0e6c3f54b2d9": ["Usługa w tle Tx Code korzysta z tego katalogu domowego T3 (PID ", ["pid"], ", port ", ["port"], "). Zatrzymaj ją poleceniem `", ["command"], "`, a następnie otwórz Tx Code ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."],
   "eed2d2b5fd1576e9": [

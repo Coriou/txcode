@@ -31,7 +31,11 @@
   "1d2cdba7f33a334f": "Le backend WSL n’a pas pu démarrer",
   "b9797154efd87835": "Retour au backend Windows pour que Tx Code puisse s’ouvrir. Réactivez le backend WSL depuis Paramètres > Partage et accès une fois la distribution WSL réparée.",
   "c34068a47b0e0fc6": "Un autre serveur Tx Code utilise ce répertoire de données, ou un ancien service en arrière-plan est configuré pour lui. Arrêtez ce serveur ou utilisez la CLI Tx Code pour exécuter `t3 service uninstall` avec `--base-dir` pointant vers le home du service. Rouvrez ensuite Tx Code. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution.",
-  "a2c17cc515392626": ["Un autre serveur Tx Code utilise ce répertoire de données, ou un ancien service en arrière-plan est configuré pour lui. Arrêtez ce serveur ou utilisez la CLI Tx Code pour exécuter `t3 service uninstall` avec `", ["flag"], "`. Rouvrez ensuite Tx Code. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."],
+  "a2c17cc515392626": [
+    "Un autre serveur Tx Code utilise ce répertoire de données, ou un ancien service en arrière-plan est configuré pour lui. Arrêtez ce serveur ou utilisez la CLI Tx Code pour exécuter `t3 service uninstall` avec `",
+    ["flag"],
+    "`. Rouvrez ensuite Tx Code. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."
+  ],
   "f3889e6a64724a74": ["Le service en arrière-plan de Tx Code utilise ce home T3 (PID ", ["pid"], ", port ", ["port"], ", version ", ["version"], "). Arrêtez-le avec `", ["command"], "`, puis rouvrez Tx Code. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."],
   "faae0e6c3f54b2d9": ["Le service en arrière-plan de Tx Code utilise ce home T3 (PID ", ["pid"], ", port ", ["port"], "). Arrêtez-le avec `", ["command"], "`, puis rouvrez Tx Code. Vous pouvez aussi définir un T3CODE_HOME distinct et vous appairer avec le serveur en cours d’exécution."],
   "eed2d2b5fd1576e9": [

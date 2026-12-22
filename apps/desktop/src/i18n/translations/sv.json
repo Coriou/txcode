@@ -31,7 +31,11 @@
   "1d2cdba7f33a334f": "WSL-backend kunde inte starta",
   "b9797154efd87835": "Faller tillbaka på Windows-backend så att Tx Code kan öppnas. Aktivera WSL-backend igen i Inställningar > Delning och åtkomst när WSL-distributionen är åtgärdad.",
   "c34068a47b0e0fc6": "En annan Tx Code-server använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa servern eller använd Tx Code-CLI:t för att köra `t3 service uninstall` med `--base-dir` som pekar på tjänstens hemkatalog. Öppna sedan Tx Code igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs.",
-  "a2c17cc515392626": ["En annan Tx Code-server använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa servern eller använd Tx Code-CLI:t för att köra `t3 service uninstall` med `", ["flag"], "`. Öppna sedan Tx Code igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."],
+  "a2c17cc515392626": [
+    "En annan Tx Code-server använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa servern eller använd Tx Code-CLI:t för att köra `t3 service uninstall` med `",
+    ["flag"],
+    "`. Öppna sedan Tx Code igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
+  ],
   "f3889e6a64724a74": ["Tx Codes bakgrundstjänst använder den här T3-hemkatalogen (PID ", ["pid"], ", port ", ["port"], ", version ", ["version"], "). Stoppa den med `", ["command"], "` och öppna Tx Code igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."],
   "faae0e6c3f54b2d9": ["Tx Codes bakgrundstjänst använder den här T3-hemkatalogen (PID ", ["pid"], ", port ", ["port"], "). Stoppa den med `", ["command"], "` och öppna Tx Code igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."],
   "eed2d2b5fd1576e9": [

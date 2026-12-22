@@ -31,7 +31,11 @@
   "1d2cdba7f33a334f": "No se pudo iniciar el backend de WSL",
   "b9797154efd87835": "Se usa el backend de Windows para que Tx Code pueda abrirse. Vuelve a activar el backend de WSL en Ajustes > Compartir y acceso cuando la distro de WSL esté arreglada.",
   "c34068a47b0e0fc6": "Otro servidor de Tx Code está usando este directorio de datos, o hay configurado un servicio en segundo plano antiguo para él. Detén el servidor o usa la CLI de Tx Code para ejecutar `t3 service uninstall` con `--base-dir` apuntando al directorio principal del servicio. Después vuelve a abrir Tx Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución.",
-  "a2c17cc515392626": ["Otro servidor de Tx Code está usando este directorio de datos, o hay configurado un servicio en segundo plano antiguo para él. Detén el servidor o usa la CLI de Tx Code para ejecutar `t3 service uninstall` con `", ["flag"], "`. Después vuelve a abrir Tx Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."],
+  "a2c17cc515392626": [
+    "Otro servidor de Tx Code está usando este directorio de datos, o hay configurado un servicio en segundo plano antiguo para él. Detén el servidor o usa la CLI de Tx Code para ejecutar `t3 service uninstall` con `",
+    ["flag"],
+    "`. Después vuelve a abrir Tx Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
+  ],
   "f3889e6a64724a74": ["El servicio en segundo plano de Tx Code está usando este directorio de T3 (PID ", ["pid"], ", puerto ", ["port"], ", versión ", ["version"], "). Detenlo con `", ["command"], "` y vuelve a abrir Tx Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."],
   "faae0e6c3f54b2d9": ["El servicio en segundo plano de Tx Code está usando este directorio de T3 (PID ", ["pid"], ", puerto ", ["port"], "). Detenlo con `", ["command"], "` y vuelve a abrir Tx Code. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."],
   "eed2d2b5fd1576e9": [

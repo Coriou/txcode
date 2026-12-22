@@ -31,7 +31,11 @@
   "1d2cdba7f33a334f": "O backend do WSL não pôde iniciar",
   "b9797154efd87835": "Usando o backend do Windows para que o Tx Code possa abrir. Reative o backend do WSL em Configurações > Compartilhamento e acesso quando a distro do WSL for corrigida.",
   "c34068a47b0e0fc6": "Outro servidor do Tx Code está usando este diretório de dados, ou um serviço em segundo plano mais antigo está configurado para ele. Pare o servidor ou use a CLI do Tx Code para executar `t3 service uninstall` com `--base-dir` apontando para o home do serviço. Depois, reabra o Tx Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução.",
-  "a2c17cc515392626": ["Outro servidor do Tx Code está usando este diretório de dados, ou um serviço em segundo plano mais antigo está configurado para ele. Pare o servidor ou use a CLI do Tx Code para executar `t3 service uninstall` com `", ["flag"], "`. Depois, reabra o Tx Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."],
+  "a2c17cc515392626": [
+    "Outro servidor do Tx Code está usando este diretório de dados, ou um serviço em segundo plano mais antigo está configurado para ele. Pare o servidor ou use a CLI do Tx Code para executar `t3 service uninstall` com `",
+    ["flag"],
+    "`. Depois, reabra o Tx Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."
+  ],
   "f3889e6a64724a74": ["O serviço em segundo plano do Tx Code está usando este T3 home (PID ", ["pid"], ", porta ", ["port"], ", versão ", ["version"], "). Pare-o com `", ["command"], "` e reabra o Tx Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."],
   "faae0e6c3f54b2d9": ["O serviço em segundo plano do Tx Code está usando este T3 home (PID ", ["pid"], ", porta ", ["port"], "). Pare-o com `", ["command"], "` e reabra o Tx Code. Você também pode definir um T3CODE_HOME separado e parear com o servidor em execução."],
   "eed2d2b5fd1576e9": [
