@@ -1,10 +1,13 @@
-DISK_SHA=dae274ea78fb8dec8b156846eb5f3685ebf1001e
-BUILD_SHA=f2f51161e6f3b92829090318c50033f2956eb2d3
-VERSION=0.1.17-nightly.20261215.6253
+# Build the pushed revision or set BUILD_SHA to a full commit.
+BUILD_SHA=4793298db6848cbfe3717155228c6ee7d1f92c29
+VERSION=0.1.18-nightly.20261222.6640
+SCHEMA=178
 BASE_VERSION=0.1.16-nightly.20261209.5954
-PACKAGE=published
-SCHEMA=147
-RESTART_SHA=e20cbbab2f50f20920f709a6f86d21f396755a7e
-JOBS="tests"
-WEB_BASE=4e413bb4839c93857493776e288ad168bac94407
-SIZES='[{"os":"macos-15-intel","mb":14000}]'
+# Set PACKAGE=published to use release files for the feed and rollback checks.
+PACKAGE=built
+JOBS="build tests feed rehearsal shortcuts child restart"
+RESTART_SHA=build
+WEB_BASE=dae274ea78fb8dec8b156846eb5f3685ebf1001e
+# Add disk to JOBS to repeat the independent migration benchmarks.
+DISK_SHA=$WEB_BASE
+SIZES='[{"os":"macos-15-intel","mb":750},{"os":"macos-15-intel","mb":3000},{"os":"macos-15-intel","mb":14000},{"os":"ubuntu-24.04","mb":14000}]'
