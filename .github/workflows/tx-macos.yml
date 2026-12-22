@@ -212,3 +212,39 @@ jobs:
       - *tools
       - run: vp install --frozen-lockfile --filter=t3...
       - run: cd apps/server && vp test run src/orchestration-v2/ProjectionRecovery.test.ts -t 'a parent resumes its cut turn'
+
+  shortcuts:
+    needs: plan
+    if: contains(needs.plan.outputs.jobs, 'shortcuts')
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [build, upstream]
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - if: matrix.source == 'upstream'
+        run: |
+          source "$TX_CI/targets"
+          git fetch --no-tags --depth=1 https://github.com/pingdotgg/t3code.git "$WEB_BASE"
+          git checkout --detach "$WEB_BASE"
+      - *tools
+      - *install
+      - run: node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+      - run: |
+          cd apps/web
+          vp test run src/keybindings.test.ts src/components/chat/useChatShortcuts.browser.test.tsx \
+            src/shortcuts/dispatcher.browser.test.ts src/shortcuts/chatRouteCommands.browser.test.ts
+
+  child:
+    needs: plan
+    if: contains(needs.plan.outputs.jobs, 'child')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *tools
+      - *install
+      # These process-tree suites require /proc. macOS covers the desktop lifecycle above.
+      - run: vp test run apps/desktop/src/app/DesktopExitChildren.test.ts apps/server/src/process/providerProcesses.test.ts
