@@ -83,7 +83,20 @@ const make = Effect.gen(function* () {
   );
 });
 
-export const layer = Layer.effect(DesktopUpdatePolicy, make);
+// Fork-local: a managed mirror or packaged feed cannot enable updates on a manual build.
+export const layer = Layer.effect(
+  DesktopUpdatePolicy,
+  make.pipe(
+    Effect.map(
+      (policy): UpdatePolicy => ({
+        mode: "off",
+        feedUrl: undefined,
+        allowNightly: false,
+        message: policy.mode === "off" ? policy.message : "Tx Code updates are installed manually.",
+      }),
+    ),
+  ),
+);
 
 export const layerTest = (policy: UpdatePolicy = unmanagedUpdatePolicy) =>
   Layer.succeed(DesktopUpdatePolicy, policy);

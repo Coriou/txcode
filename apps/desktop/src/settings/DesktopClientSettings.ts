@@ -1,8 +1,5 @@
-import {
-  ClientSettingsSchema,
-  migrateLegacyNotificationSettings,
-  type ClientSettings,
-} from "@t3tools/contracts";
+import { ClientSettingsSchema, type ClientSettings } from "@t3tools/contracts";
+import { decodeClientSettingsJson } from "@t3tools/shared/clientSettingsFile";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import * as Context from "effect/Context";
@@ -18,18 +15,6 @@ import * as Ref from "effect/Ref";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 
 const ClientSettingsJson = fromLenientJson(ClientSettingsSchema);
-const ClientSettingsDocument = Schema.Record(Schema.String, Schema.Unknown);
-const decodeClientSettingsDocument = Schema.decodeEffect(fromLenientJson(ClientSettingsDocument));
-const decodeSelectedClientSettingsDocument = Schema.decodeUnknownEffect(ClientSettingsDocument);
-const decodeClientSettingsValue = Schema.decodeUnknownEffect(ClientSettingsSchema);
-const decodeClientSettingsJson = Effect.fnUntraced(function* (raw: string) {
-  const document = yield* decodeClientSettingsDocument(raw);
-  // Select the shape before validation so invalid legacy settings cannot become defaults.
-  const selected = yield* decodeSelectedClientSettingsDocument(
-    Object.hasOwn(document, "settings") ? document.settings : document,
-  );
-  return yield* decodeClientSettingsValue(migrateLegacyNotificationSettings(selected));
-});
 const encodeClientSettingsJson = Schema.encodeEffect(ClientSettingsJson);
 
 export class DesktopClientSettingsReadError extends Schema.TaggedError<DesktopClientSettingsReadError>()(

@@ -18,7 +18,7 @@ import {
   makeOmpTextGenerationAcpRuntime,
 } from "../provider/acp/OmpAcpSupport.ts";
 import {
-  ompOpenRouterRoutingPaths,
+  preparedOmpOpenRouterRoutingPaths,
   openRouterUpstreamsFromSetting,
   resolvePinnedUpstream,
   writeOmpOpenRouterPin,
@@ -38,7 +38,7 @@ export const makeOmpTextGeneration = Effect.fn("makeOmpTextGeneration")(function
   const configuredUpstreams = openRouterUpstreamsFromSetting(ompSettings.openrouterUpstreams);
   const openRouterRouting =
     configuredUpstreams.length > 0
-      ? yield* ompOpenRouterRoutingPaths(serverConfig.stateDir)
+      ? yield* preparedOmpOpenRouterRoutingPaths(serverConfig.stateDir)
       : undefined;
 
   const imagePromptParts = Effect.fn("OmpTextGeneration.imagePromptParts")(function* (

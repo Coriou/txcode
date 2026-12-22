@@ -415,7 +415,7 @@ describe("ompUsageReader transcripts", () => {
       NodePath.join(dir, "fork.jsonl"),
       [session("fork"), assistant({ id: "a1" }), modelUsage("probe-parent")].join("\n") + "\n",
     );
-    const files = await listTranscriptFiles(dir, 0);
+    const files = await listTranscriptFiles([dir], 0);
     const read = async (streamingThresholdBytes: number) =>
       (
         await Promise.all(

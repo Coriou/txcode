@@ -19,7 +19,7 @@ import {
 import { PROJECT_FAVICON_EXTENSIONS } from "@t3tools/shared/projectFavicon";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
+import { environmentAllowsRelayTracing } from "@t3tools/shared/otelEnvironment";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
@@ -48,6 +48,7 @@ import * as ElectronMenu from "../../electron/ElectronMenu.ts";
 import * as ElectronShell from "../../electron/ElectronShell.ts";
 import * as ElectronTheme from "../../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
+import * as WslImagePaste from "../../window/WslImagePaste.ts";
 import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
@@ -151,7 +152,7 @@ export const installRelayTelemetryEnabled = Effect.fn("desktop.ipc.window.instal
         handler: () =>
           shellEnvironment.discoveryFinished.pipe(
             Effect.map((known) =>
-              !policyAllows || !isRelayTracingEnabled(env) ? false : known ? true : null,
+              !policyAllows || !environmentAllowsRelayTracing(env) ? false : known ? true : null,
             ),
           ),
       }),
@@ -332,6 +333,10 @@ export const pickFolder = DesktopIpc.makeIpcMethod({
       targetId.startsWith(DesktopWslBackend.WSL_INSTANCE_ID_PREFIX);
     // Match the orchestrator's persisted distro fallback for wsl:default.
     const wslDistro = useWsl ? (wslDistroFromTarget ?? settings.wslDistro) : null;
+    // The target can outlive WSL itself; without WSL the lookups below run its install stub.
+    if (useWsl && !(yield* wslEnvironment.recheckAvailability)) {
+      return null;
+    }
     const defaultPath = useWsl
       ? Option.fromNullishOr(
           resolveWslPickFolderDefaultPath(
@@ -521,6 +526,18 @@ export const readMedia = DesktopIpc.makeIpcMethod({
       },
       catch: (cause) => new MediaReadError({ message: "Could not read media.", cause }),
     }).pipe(Effect.orElseSucceed(() => null));
+  }),
+});
+
+export const takeWslImagePaste = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.TAKE_WSL_IMAGE_PASTE_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.NullOr(Schema.Uint8Array),
+  handler: Effect.fn("desktop.ipc.window.takeWslImagePaste")(function* () {
+    const focused = Electron.webContents.getFocusedWebContents();
+    if (!focused) return null;
+    const png = yield* Effect.promise(() => WslImagePaste.takeWslImagePaste(focused));
+    return focused === Electron.webContents.getFocusedWebContents() ? png : null;
   }),
 });
 

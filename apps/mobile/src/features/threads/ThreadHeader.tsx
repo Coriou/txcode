@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import { View } from "react-native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { allocateThreadSnoozeSlot } from "@t3tools/client-runtime/state/snooze-spacing";
 import {
   threadTitleSnoozes,
   threadTitleActions,
@@ -13,6 +14,7 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 
 import * as Dialog from "../../components/ui/Dialog";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 import { shellEnvironment } from "../../state/shell";
 import {
@@ -20,6 +22,7 @@ import {
   useEnvironmentScope,
   useEnvironmentScopeDenied,
 } from "../../state/session";
+import { environmentThreadShells } from "../../state/threads";
 import { useNowAfter } from "../../lib/clock";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
@@ -75,6 +78,14 @@ export function ThreadHeader(props: {
   if (customFor !== null && customFor !== snoozeKey) setCustomFor(null);
   const titleMenu: AppBarMenuItem[] = [];
   if (thread && menu && serverConfig) {
+    const pin = menu.pin;
+    titleMenu.push({
+      id: pin,
+      ...(pin === "pinThread"
+        ? { title: gt({ context: "verb, thread action" })`Pin`, icon: "pin" }
+        : { title: gt({ context: "verb, thread action" })`Unpin`, icon: "pin.slash" }),
+      onPress: () => void triage[pin](thread),
+    });
     if (snoozeKey) {
       const date = new Date(now);
       const choices = threadTitleSnoozes(date, serverConfig.settings.snoozePresets, m);
@@ -87,7 +98,17 @@ export function ThreadHeader(props: {
             ...item,
             onPress: () => {
               const until = pick();
-              if (until) void triage.snoozeThread(thread, until);
+              if (until)
+                void triage.snoozeThread(
+                  thread,
+                  allocateThreadSnoozeSlot({
+                    thread,
+                    snoozedUntil: until,
+                    shells: appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+                    spacingMinutes: serverConfig.settings.snoozeSpacingMinutes,
+                    now: new Date().toISOString(),
+                  }),
+                );
               else
                 Dialog.alert(
                   gt`Could not snooze thread`,

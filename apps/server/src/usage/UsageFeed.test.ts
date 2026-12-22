@@ -23,7 +23,11 @@ import * as UsageService from "./UsageService.ts";
 const NOW = Date.parse("2026-06-15T12:00:00.000Z");
 const SERVED = { host: "mac.tail1234.ts.net", "tailscale-user-login": "reader@example.com" };
 
-const LABELS: Record<string, string> = { home: "Codex", work: "Codex 2", grok: "Grok" };
+const LABELS: Record<string, string> = {
+  home: "home@example.com",
+  work: "Codex 2",
+  grok: "Grok",
+};
 
 const codex = (name: string, usedPercent: number, resetsAt: string): ServerProvider => ({
   instanceId: ProviderInstanceId.make(name),

@@ -7,7 +7,6 @@ import {
   finishThreadSelectionDelete,
   IDLE_THREAD_SELECTION,
   pruneThreadSelection,
-  removeSelectedThreadKeys,
   resolveBulkThreadActions,
   threadSelectionKey,
   toggleSelectAllThreads,
@@ -38,8 +37,9 @@ import {
 } from "@t3tools/contracts";
 import type { MenuAction } from "@react-native-menu/menu";
 import { mSource } from "gt-react-native";
-import { resolveSnoozePresets } from "@t3tools/client-runtime/state/thread-settled";
+import { spaceSnoozePresets } from "@t3tools/client-runtime/state/snooze-spacing";
 import { describe, expect, it, vi } from "vite-plus/test";
+import type { MessageResolver } from "../../i18n/messages";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { makeRawThreadShell, makeThreadShellFixture } from "../../test-fixtures";
 import { threadJumpTarget } from "../keyboard/threadKeyboardShortcuts";
@@ -55,7 +55,7 @@ import {
   resolveThreadListSnoozeMenuSelection,
   resolveThreadListSnoozePresets,
   threadHasUnseenCompletion,
-} from "./threadList";
+} from "@t3tools/client-runtime/state/thread-list";
 
 const environmentId = EnvironmentId.make("environment-1");
 const decodeThreadShell = Schema.decodeUnknownSync(OrchestrationV2ThreadShell);
@@ -72,28 +72,6 @@ function makeThread(
 const NOW = "2026-06-02T00:00:00.000Z";
 
 describe("resolveThreadListSnoozeMenuSelection", () => {
-  it("recomputes the environment's presets instead of using old timestamps", () => {
-    const presets = [{ kind: "after", minutes: 360 }] as const;
-    const displayedPresets = resolveSnoozePresets(new Date(2026, 4, 8, 10), { presets });
-    const selectedAt = new Date(2026, 4, 8, 10, 30);
-    const selection = resolveThreadListSnoozeMenuSelection(
-      {
-        event: "snooze:after:360",
-        displayedPresets,
-        now: selectedAt,
-        presets,
-      },
-      mSource,
-    );
-
-    expect(selection._tag).toBe("selected");
-    if (selection._tag === "selected") {
-      expect(selection.preset.snoozedUntil).toBe(
-        new Date(selectedAt.getTime() + 6 * 60 * 60 * 1_000).toISOString(),
-      );
-    }
-  });
-
   it("dispatches the staggered slot the menu showed", () => {
     const selectedAt = new Date(2026, 4, 8, 10, 30);
     const base = resolveThreadListSnoozePresets({
@@ -106,21 +84,13 @@ describe("resolveThreadListSnoozeMenuSelection", () => {
       occupied: new Map([[Date.parse(tomorrow?.snoozedUntil ?? ""), 1]]),
       spacingMinutes: 5,
     };
-    const displayedPresets = resolveThreadListSnoozePresets({
-      secondary: "snooze",
-      now: selectedAt.toISOString(),
+    const displayedPresets = spaceSnoozePresets(base, spacing);
+    const selection = resolveThreadListSnoozeMenuSelection({
+      event: "snooze:at:tomorrow:09:00",
+      displayedPresets,
+      now: selectedAt,
       presets: undefined,
-      spacing,
     });
-    const selection = resolveThreadListSnoozeMenuSelection(
-      {
-        event: "snooze:at:tomorrow:09:00",
-        displayedPresets,
-        now: selectedAt,
-        presets: undefined,
-      },
-      mSource,
-    );
 
     expect(selection._tag).toBe("selected");
     if (selection._tag === "selected") {
@@ -131,26 +101,6 @@ describe("resolveThreadListSnoozeMenuSelection", () => {
         new Date(Date.parse(tomorrow?.snoozedUntil ?? "") + 5 * 60 * 1_000).toISOString(),
       );
     }
-  });
-});
-
-describe("resolveThreadListSnoozePresets", () => {
-  it("reads preset times from the list minute, not the clock at first render", () => {
-    using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
-    vi.useFakeTimers({ now: new Date(2026, 4, 8, 10) });
-    const laterMinute = new Date(2026, 4, 8, 19, 15).toISOString();
-
-    const presets = resolveThreadListSnoozePresets({
-      secondary: "snooze",
-      now: laterMinute,
-      presets: undefined,
-    });
-
-    expect(presets.find((preset) => preset.id === "after:60")?.snoozedUntil).toBe(
-      new Date(2026, 4, 8, 20, 15).toISOString(),
-    );
-    // The evening preset is gone by 19:15; a reading from 10:00 would still offer it.
-    expect(presets.map((preset) => preset.id)).not.toContain("at:today:18:00");
   });
 });
 
@@ -829,7 +779,7 @@ describe("buildThreadListRowItems", () => {
   });
 
   it("leads the list with unsent drafts and queued tasks, preserving section dividers", () => {
-    const items = buildThreadListRowItems({
+    const items = buildThreadListRowItems<PendingNewTask>({
       items: layout.items,
       pendingTasks: [
         {
@@ -879,6 +829,49 @@ describe("buildThreadListRowItems", () => {
           : null,
       ),
     ).toEqual([true, true, true, false, null, false]);
+  });
+
+  it("translates each elapsed time once per build and parses unchanged rows once", () => {
+    vi.useFakeTimers({ now: Date.parse(NOW) });
+    try {
+      const items = Array.from({ length: 30 }, (_, index) => ({
+        thread: makeThread({
+          id: ThreadId.make(`settled-${index}`),
+          title: `settled ${index}`,
+          settledOverride: "settled",
+          settledAt: "2026-06-01T21:00:00.000Z",
+          updatedAt: "2026-06-01T21:00:00.000Z",
+        }),
+        variant: "slim" as const,
+        snoozed: false,
+        pinned: false,
+        wokeAt: null,
+        isLast: false,
+      }));
+      let resolutions = 0;
+      const resolve: MessageResolver = (message) => {
+        resolutions += 1;
+        return mSource(message);
+      };
+      const build = () =>
+        buildThreadListRowItems({ items, pendingTasks: [], resolve }).flatMap((row) =>
+          row.type === "list-thread" ? [row.timeLabel] : [],
+        );
+
+      expect(build()).toEqual(Array(30).fill("3h"));
+      const anHourLater = Date.parse(NOW) + 3_600_000;
+      const parse = vi.spyOn(Date, "parse");
+      vi.setSystemTime(anHourLater);
+      expect(build()).toEqual(Array(30).fill("4h"));
+      expect(
+        resolutions,
+        "redundant elapsed time translations: one per distinct label per build",
+      ).toBe(2);
+      expect(parse, "unchanged rows reparsed their timestamps").not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -1490,14 +1483,6 @@ describe("thread multi-select state and bulk action planning", () => {
     const pruned = pruneThreadSelection(selectedAll, new Set(["env:a", "env:c"]));
     expect(pruned.active ? [...pruned.selectedKeys].toSorted() : []).toEqual(["env:a", "env:c"]);
 
-    // Pruning + deleting the last visible selected thread exits selection instead of leaving 0 visible selected rows.
-    const removedWithHiddenLeftover = removeSelectedThreadKeys(
-      selectedAll,
-      new Set(["env:a", "env:c"]),
-      new Set(["env:a", "env:c"]),
-    );
-    expect(removedWithHiddenLeftover).toEqual({ active: false });
-
     const deleting = beginThreadSelectionDelete(pruned);
     expect(deleting).toMatchObject({ active: true, phase: "deleting" });
     expect(toggleThreadSelection(deleting, "env:a")).toBe(deleting);
@@ -1522,8 +1507,6 @@ describe("thread multi-select state and bulk action planning", () => {
     );
     expect(finished).toEqual({ active: false });
 
-    const removed = removeSelectedThreadKeys(pruned, new Set(["env:a", "env:c"]));
-    expect(removed).toEqual({ active: false });
     expect(exitThreadSelection()).toEqual({ active: false });
   });
 

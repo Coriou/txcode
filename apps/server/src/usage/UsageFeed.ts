@@ -129,8 +129,9 @@ export const make = Effect.gen(function* () {
               return {
                 // A hub account's name can be its e-mail or file name, so only instances are named.
                 name:
-                  (account.environments.length > 0 && account.displayName) ||
-                  displayName(pool.driver),
+                  account.namedBy && account.displayName && !account.displayName.includes("@")
+                    ? account.displayName
+                    : displayName(pool.driver),
                 remainingPercent: remainingPercent(member.window),
                 pace: paceOf(member.window, now),
                 paceRemainingPercent: paceRemainingPercent(member.window, now),

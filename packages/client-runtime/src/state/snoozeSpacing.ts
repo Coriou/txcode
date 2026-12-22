@@ -123,6 +123,27 @@ export function allocateSnoozeSlot(input: {
   return new Date(baseMs + offsetMs).toISOString();
 }
 
+/** One thread's preset wake time, moved off slots that other threads still hold. */
+export function allocateThreadSnoozeSlot<
+  T extends SnoozeOccupantShell & { readonly id: string; readonly environmentId: string },
+>(input: {
+  readonly thread: Pick<T, "id" | "environmentId">;
+  readonly snoozedUntil: string;
+  readonly shells: ReadonlyArray<T>;
+  readonly spacingMinutes: number;
+  readonly now: string;
+}): string {
+  const { thread, snoozedUntil, spacingMinutes } = input;
+  return allocateSnoozeSlot({
+    snoozedUntil,
+    spacingMinutes,
+    occupied: selectSnoozeOccupancy(input.shells, {
+      now: input.now,
+      exclude: (shell) => shell.id === thread.id && shell.environmentId === thread.environmentId,
+    }),
+  });
+}
+
 /**
  * One batch snoozes in selection order, so threads selected together claim consecutive
  * slots even though every command is dispatched before any of them lands.

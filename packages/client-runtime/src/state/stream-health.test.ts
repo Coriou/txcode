@@ -5,6 +5,7 @@ import { EMPTY_SHELL_STATE, shellStreamIsLive } from "./shell.ts";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   environmentThreadStreamHealth,
+  ThreadSyncError,
   type EnvironmentThreadState,
 } from "./threadState.ts";
 
@@ -29,19 +30,19 @@ describe("environmentThreadStreamHealth", () => {
 
   it("reports detached whenever an error is tracked and the stream is not live", () => {
     expect(
-      environmentThreadStreamHealth(threadState({ status: "cached", error: Option.some("boom") })),
+      environmentThreadStreamHealth(threadState({ status: "cached", error: Option.some(new ThreadSyncError({ detail: "boom" })) })),
     ).toBe("detached");
     expect(
       environmentThreadStreamHealth(
-        threadState({ status: "synchronizing", error: Option.some("boom") }),
+        threadState({ status: "synchronizing", error: Option.some(new ThreadSyncError({ detail: "boom" })) }),
       ),
     ).toBe("detached");
     expect(
-      environmentThreadStreamHealth(threadState({ status: "empty", error: Option.some("boom") })),
+      environmentThreadStreamHealth(threadState({ status: "empty", error: Option.some(new ThreadSyncError({ detail: "boom" })) })),
     ).toBe("detached");
     // Error precedence over live pins the branch order.
     expect(
-      environmentThreadStreamHealth(threadState({ status: "live", error: Option.some("boom") })),
+      environmentThreadStreamHealth(threadState({ status: "live", error: Option.some(new ThreadSyncError({ detail: "boom" })) })),
     ).toBe("detached");
   });
 

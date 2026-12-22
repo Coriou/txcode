@@ -32,8 +32,7 @@ import * as ServerConfigModule from "../../config.ts";
 import {
   openRouterUpstreamsFromSetting,
   resolvePinnedUpstream,
-  ompOpenRouterRoutingPaths,
-  prepareOmpOpenRouterRouting,
+  preparedOmpOpenRouterRoutingPaths,
   writeOmpOpenRouterPin,
   type OmpOpenRouterRoutingPaths,
 } from "../../provider/acp/OmpOpenRouterRouting.ts";
@@ -84,6 +83,10 @@ function withOmpCompletionCheck(runtime: AcpSessionRuntime.AcpSessionRuntime["Se
   return {
     ...runtime,
     start: () => runtime.start().pipe(Effect.tap(rememberSession)),
+    newSession: (...args: Parameters<typeof runtime.newSession>) =>
+      runtime.newSession(...args).pipe(Effect.tap(rememberSession)),
+    forkSession: (...args: Parameters<typeof runtime.forkSession>) =>
+      runtime.forkSession(...args).pipe(Effect.tap(rememberSession)),
     loadSession: (...args: Parameters<typeof runtime.loadSession>) =>
       runtime.loadSession(...args).pipe(Effect.tap(rememberSession)),
     resumeSession: (...args: Parameters<typeof runtime.resumeSession>) =>
@@ -249,17 +252,8 @@ const prepareOpenRouterRouting = Effect.fn("OmpAdapterV2.prepareOpenRouterRoutin
   const serverConfig = yield* ServerConfigModule.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const openRouterRouting = yield* ompOpenRouterRoutingPaths(serverConfig.stateDir);
-  const prepared = yield* Effect.result(prepareOmpOpenRouterRouting(openRouterRouting));
-  if (prepared._tag === "Failure") {
-    yield* Effect.logWarning(
-      "Disabling Oh My Pi OpenRouter routing: routing artifacts unavailable",
-      {
-        cause: prepared.failure,
-      },
-    );
-    return {};
-  }
+  const openRouterRouting = yield* preparedOmpOpenRouterRoutingPaths(serverConfig.stateDir);
+  if (!openRouterRouting) return {};
   return {
     openRouterRouting,
     // A failed pin write leaves the turn unpinned; failing the turn over a

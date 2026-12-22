@@ -7,7 +7,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import { ompProfileFromLaunchArgs } from "../acp/OmpAcpSupport.ts";
+import { ompProfileFromLaunchArgs } from "../acp/OmpProfile.ts";
 import {
   parseTimestampMs,
   tokenCount,

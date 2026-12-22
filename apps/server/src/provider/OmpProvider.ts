@@ -29,7 +29,7 @@ import {
 import type { ProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import { enrichProviderSnapshotWithVersionAdvisory } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
-import { ompProfileFromLaunchArgs } from "./acp/OmpAcpSupport.ts";
+import { ompProfileFromLaunchArgs } from "./acp/OmpProfile.ts";
 import {
   OMP_OPENROUTER_UPSTREAM_AUTO,
   OMP_OPENROUTER_UPSTREAM_OPTION_ID,

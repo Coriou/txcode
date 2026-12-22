@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { allocateThreadSnoozeSlot } from "@t3tools/client-runtime/state/snooze-spacing";
 import {
   threadTitleSnoozes,
   threadTitleActions,
@@ -28,6 +29,13 @@ export function useThreadTitleMenu(
   if (!thread || denied || !config) return undefined;
   const menu = threadTitleActions(thread, now);
   if (!menu) return undefined;
+  const pin = {
+    id: menu.pin,
+    title:
+      menu.pin === "pinThread"
+        ? m(msg({ context: "verb, thread action" })`Pin`)
+        : m(msg({ context: "verb, thread action" })`Unpin`),
+  };
   const primary = {
     id: menu.primary,
     title:
@@ -38,10 +46,11 @@ export function useThreadTitleMenu(
           : m(msg({ context: "verb, thread action" })`Settle`),
   };
   const snooze = { id: "snooze", title: m(msg("Snooze until")) };
-  const items = menu.snooze ? [snooze, primary] : [primary];
+  const items = menu.snooze ? [pin, snooze, primary] : [pin, primary];
   return {
     items: items.map(({ id, title }) => ({ id, title, group: "thread", on: false })),
     onSelect: async (id: string) => {
+      if (id === pin.id) return void Actions[pin.id](thread);
       if (id === primary.id) return void Actions[primary.id](thread);
       if (id !== snooze.id || !menu.snooze) return;
       const choices = threadTitleSnoozes(new Date(), config.settings.snoozePresets, m);
@@ -71,7 +80,18 @@ export function useThreadTitleMenu(
         alert(m(msg("Could not snooze thread")), m(msg("This action is unavailable.")));
         return;
       }
-      await Actions.snoozeThread(current, until);
+      await Actions.snoozeThread(
+        current,
+        preset
+          ? allocateThreadSnoozeSlot({
+              thread: current,
+              snoozedUntil: until,
+              shells: appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+              spacingMinutes: config.settings.snoozeSpacingMinutes,
+              now: new Date().toISOString(),
+            })
+          : until,
+      );
     },
   };
 }

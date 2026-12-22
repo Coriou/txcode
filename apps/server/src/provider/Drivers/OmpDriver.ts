@@ -10,13 +10,14 @@ import { ChildProcessSpawner } from "effect/process";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
 import { ServerConfig } from "../../config.ts";
-import { makeOmpTextGeneration } from "../../textGeneration/OmpTextGeneration.ts";
+import {
+  makeLazyProviderAdapter,
+  makeLazyProviderTextGeneration,
+} from "@t3tools/provider-core/server/lazyAdapter";
+import { acpSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { ProviderDriverError } from "../Errors.ts";
 import { ompUsageReader, type OmpUsageEnv } from "./ompUsage.ts";
-import {
-  OmpAdapterV2Driver,
-  type OmpAdapterV2DriverEnv,
-} from "../../orchestration-v2/Adapters/OmpAdapterV2.ts";
+import type { OmpAdapterV2DriverEnv } from "../../orchestration-v2/Adapters/OmpAdapterV2.ts";
 import {
   buildInitialOmpProviderSnapshot,
   checkOmpProviderStatus,
@@ -134,25 +135,29 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv, OmpUsageEnv> =
       ),
     );
 
-    const orchestrationAdapter = yield* OmpAdapterV2Driver.create({
+    const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
-      displayName,
-      accentColor,
-      environment,
-      enabled,
-      config,
-    }).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProviderDriverError({
-            driver: DRIVER_KIND,
-            instanceId,
-            detail: "Failed to build Oh My Pi orchestration adapter.",
-            cause,
-          }),
+      driver: DRIVER_KIND,
+      planSelectionTransition: (transition) => Effect.succeed(acpSelectionTransition(transition)),
+      loadModule: () => import("../../orchestration-v2/Adapters/OmpAdapterV2.ts"),
+      create: ({ OmpAdapterV2Driver }) =>
+        OmpAdapterV2Driver.create({
+          instanceId,
+          displayName,
+          accentColor,
+          environment,
+          enabled,
+          config,
+        }),
+    });
+    const textGeneration = yield* makeLazyProviderTextGeneration({
+      driver: DRIVER_KIND,
+      load: Effect.promise(() => import("../../textGeneration/OmpTextGeneration.ts")).pipe(
+        Effect.flatMap(({ makeOmpTextGeneration }) =>
+          makeOmpTextGeneration(effectiveConfig, processEnv),
+        ),
       ),
-    );
-    const textGeneration = yield* makeOmpTextGeneration(effectiveConfig, processEnv);
+    });
     const checkProvider = checkOmpProviderStatus(effectiveConfig, processEnv).pipe(
       Effect.map(stampIdentity),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),

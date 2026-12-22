@@ -156,6 +156,22 @@ export const prepareOmpOpenRouterRouting = Effect.fn("prepareOmpOpenRouterRoutin
   );
 });
 
+// Text generation and the adapter load independently. Either can need the extension first.
+export const preparedOmpOpenRouterRoutingPaths = Effect.fn("preparedOmpOpenRouterRoutingPaths")(
+  function* (stateDir: string) {
+    const paths = yield* ompOpenRouterRoutingPaths(stateDir);
+    const prepared = yield* Effect.result(prepareOmpOpenRouterRouting(paths));
+    if (prepared._tag === "Failure") {
+      yield* Effect.logWarning(
+        "Disabling Oh My Pi OpenRouter routing: routing artifacts unavailable",
+        { cause: prepared.failure },
+      );
+      return undefined;
+    }
+    return paths;
+  },
+);
+
 export const writeOmpOpenRouterPin = Effect.fn("writeOmpOpenRouterPin")(function* (input: {
   readonly paths: OmpOpenRouterRoutingPaths;
   readonly sessionId: string;
