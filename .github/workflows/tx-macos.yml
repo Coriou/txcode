@@ -1,0 +1,53 @@
+name: Tx Intel verification
+on:
+  push:
+    branches: ["tx/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  disk:
+    if: github.repository == 'Coriou/txcode'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15-intel, mb: 750 }
+          - { os: macos-15-intel, mb: 3000 }
+          - { os: ubuntu-24.04, mb: 14000 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - name: Fetch probe and migration source without credentials
+        run: |
+          git init .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git archive FETCH_HEAD .github/tx-macos | tar -xf - -C "$RUNNER_TEMP"
+          source "$RUNNER_TEMP/.github/tx-macos/targets"
+          git fetch --depth=1 --no-tags https://github.com/pingdotgg/t3code.git "$DISK_SHA"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git checkout --detach "$DISK_SHA"
+      - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+      - run: vp install --frozen-lockfile --filter=t3...
+      - name: Profile upgrade
+        env:
+          MB: ${{ matrix.mb }}
+          SQLITE_TMPDIR: ${{ runner.temp }}
+        run: |
+          df -h "$RUNNER_TEMP"
+          cd apps/server
+          cp "$RUNNER_TEMP/.github/tx-macos/"*.mjs .
+          python3 - <<'PY'
+          from pathlib import Path
+          file = Path('src/persistence/Migrations.ts')
+          code = file.read_text()
+          step = 'executedMigrations.push(...(yield* run({ loader: makeMigrationLoader(id) })));'
+          assert code.count(step) == 1
+          file.write_text(code.replace(step, 'globalThis.beginStep?.(id);\n' + step + '\nglobalThis.endStep?.(id);'))
+          PY
+          vp exec node disk.mjs
