@@ -34,7 +34,37 @@ function shellSingleQuote(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
-function makeAcpAgentWrapper(dir: string, environment: Record<string, string>): string {
+// Asks for one tool permission before it ends the turn.
+const permissionAgentSource = `
+import * as NodeFS from "node:fs";
+import * as NodeReadline from "node:readline";
+const send = (message) => console.log(JSON.stringify({ jsonrpc: "2.0", ...message }));
+let promptId;
+NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
+  NodeFS.appendFileSync(process.env.T3_ACP_REQUEST_LOG_PATH, line + "\\n");
+  const { id, method } = JSON.parse(line);
+  if (method === "initialize") send({ id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  else if (method === "session/new") send({ id, result: { sessionId: "omp-session" } });
+  else if (method === "session/prompt") {
+    promptId = id;
+    send({
+      id: "permission-1",
+      method: "session/request_permission",
+      params: {
+        sessionId: "omp-session",
+        toolCall: { toolCallId: "tool-1", title: "Run a command", kind: "execute" },
+        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+      },
+    });
+  } else if (id === "permission-1") send({ id: promptId, result: { stopReason: "end_turn" } });
+});
+`;
+
+function makeAcpAgentWrapper(
+  dir: string,
+  environment: Record<string, string>,
+  agentPath = mockAgentPath,
+): string {
   const wrapperPath = NodePath.join(dir, "omp");
   NodeFS.writeFileSync(
     wrapperPath,
@@ -50,7 +80,7 @@ function makeAcpAgentWrapper(dir: string, environment: Record<string, string>): 
       'if [ -n "${T3_OMP_ARGV_PATH:-}" ]; then',
       '  printf "%s\\n" "$@" > "$T3_OMP_ARGV_PATH"',
       "fi",
-      `exec node ${JSON.stringify(mockAgentPath)}`,
+      `exec node ${JSON.stringify(agentPath)}`,
       "",
     ].join("\n"),
     "utf8",
@@ -142,10 +172,13 @@ it.layer(OmpTextGenerationTestLayer)("OmpTextGeneration", (it) => {
         Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true })),
       );
       const requestLogPath = NodePath.join(tempDir, "requests.ndjson");
-      const binaryPath = makeAcpAgentWrapper(tempDir, {
-        T3_ACP_EMIT_TOOL_CALLS: "1",
-        T3_ACP_REQUEST_LOG_PATH: requestLogPath,
-      });
+      const agentPath = NodePath.join(tempDir, "permission-agent.mjs");
+      NodeFS.writeFileSync(agentPath, permissionAgentSource);
+      const binaryPath = makeAcpAgentWrapper(
+        tempDir,
+        { T3_ACP_REQUEST_LOG_PATH: requestLogPath },
+        agentPath,
+      );
       const textGeneration = yield* makeOmpTextGeneration(decodeOmpSettings({ binaryPath }));
 
       yield* textGeneration

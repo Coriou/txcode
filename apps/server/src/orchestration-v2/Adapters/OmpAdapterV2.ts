@@ -2,7 +2,7 @@
 import { OmpSettings, ProviderDriverKind } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
-import type * as SecureRandom from "effect/crypto/SecureRandom";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -128,7 +128,10 @@ function withOmpCompletionCheck(runtime: AcpSessionRuntime.AcpSessionRuntime["Se
 }
 
 /** @public */
-export function makeOmpAcpAdapterFlavor(options: OmpAdapterV2Options): AcpAdapterFlavor {
+export function makeOmpAcpAdapterFlavor(
+  options: OmpAdapterV2Options,
+  random: SecureRandom.SecureRandom["Service"],
+): AcpAdapterFlavor {
   // A stored pin the settings no longer offer must not keep routing requests.
   const configuredUpstreams = openRouterUpstreamsFromSetting(options.settings.openrouterUpstreams);
   return {
@@ -204,7 +207,7 @@ export function makeOmpAcpAdapterFlavor(options: OmpAdapterV2Options): AcpAdapte
               ? input.runtimePolicy.runtimeMode
               : "approval-required",
           childProcessSpawner: options.childProcessSpawner,
-        })
+        }).pipe(Effect.provideService(SecureRandom.SecureRandom, random))
       ).pipe(Effect.map(withOmpCompletionCheck)),
   };
 }
@@ -214,7 +217,7 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
 ) {
   return yield* makeAcpAdapter({
     instanceId: options.instanceId,
-    flavor: makeOmpAcpAdapterFlavor(options),
+    flavor: makeOmpAcpAdapterFlavor(options, yield* SecureRandom.SecureRandom),
     selfInvocation: options.selfInvocation,
     ...(options.clientTerminals === undefined ? {} : { clientTerminals: options.clientTerminals }),
     ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),
