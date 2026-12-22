@@ -158,6 +158,12 @@ jobs:
       - *checkout
       - *tools
       - *install
+      - name: Resolve the ephemeral runner locally for Firefox profile lock checks
+        run: |
+          # Each Firefox lock probe resolves the system hostname, including on offline hosts.
+          time node -e 'require("node:dns").lookup(require("node:os").hostname(), {all:true}, e => console.log(e?.code ?? "resolved"))'
+          printf '127.0.0.1 %s\n' "$(hostname)" | sudo -n tee -a /etc/hosts >/dev/null
+          time node -e 'require("node:dns").lookup(require("node:os").hostname(), {all:true}, e => console.log(e?.code ?? "resolved"))'
       - run: |
           export TMPDIR="$(cd "$TMPDIR" && pwd -P)"
           vp test run --maxWorkers=2 scripts/fork/update-txcode-macos.test.ts apps/server/src/usage/UsageFeed.test.ts $(git ls-files 'apps/desktop/src/*.test.ts' 'apps/desktop/src/*.test.tsx')
@@ -254,3 +260,20 @@ jobs:
       - *install
       # These process-tree suites require /proc. macOS covers the desktop lifecycle above.
       - run: vp test run apps/desktop/src/app/DesktopExitChildren.test.ts apps/server/src/process/providerProcesses.test.ts
+
+  firefox:
+    needs: plan
+    if: contains(needs.plan.outputs.jobs, 'firefox')
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - run: |
+          source "$TX_CI/targets"
+          git fetch --no-tags --depth=1 https://github.com/pingdotgg/t3code.git "$WEB_BASE"
+          git checkout --detach "$WEB_BASE"
+      - *tools
+      - *install
+      - run: |
+          time node -e 'require("node:dns").lookup(require("node:os").hostname(), {all:true}, e => console.log(e?.code ?? "resolved"))'
+          vp test run apps/desktop/src/preview/BrowserImport/Sources.test.ts
