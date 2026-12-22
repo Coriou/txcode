@@ -5,7 +5,7 @@ SCHEMA=178
 BASE_VERSION=0.1.16-nightly.20261209.5954
 # Set PACKAGE=published to use release files for the feed and rollback checks.
 PACKAGE=built
-JOBS="build tests feed rehearsal shortcuts child restart"
+JOBS="shortcuts"
 RESTART_SHA=build
 WEB_BASE=dae274ea78fb8dec8b156846eb5f3685ebf1001e
 # Add disk to JOBS to repeat the independent migration benchmarks.

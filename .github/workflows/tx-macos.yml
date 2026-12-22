@@ -248,6 +248,18 @@ jobs:
           vp test run src/keybindings.test.ts src/components/chat/useChatShortcuts.browser.test.tsx \
             src/shortcuts/dispatcher.browser.test.ts src/shortcuts/chatRouteCommands.browser.test.ts
 
+      - name: Check the Find and branch conflict with Command on macOS
+        if: failure()
+        run: |
+          cd apps/web
+          file=src/components/chat/useChatShortcuts.browser.test.tsx
+          # The stock test uses Control for both the custom binding and the Find keys.
+          # Recheck with Command in a separate step, preserving the original failure.
+          sed -i '' -e '/^function ChatWithFindBar(/,/^}/s/ctrl("g", "composer.branch", true)/{ command: "composer.branch", shortcut: { key: "g", metaKey: true, ctrlKey: false, shiftKey: true, altKey: false, modKey: false } }/' \
+            -e '/^it("steps an open find before the branch picker/,/^});/s/Control/Meta/g' "$file"
+          git diff -- "$file"
+          vp test run "$file" -t 'steps an open find before the branch picker'
+
   child:
     needs: plan
     if: contains(needs.plan.outputs.jobs, 'child')
