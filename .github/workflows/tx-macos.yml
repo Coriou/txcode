@@ -91,6 +91,7 @@ jobs:
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "BASE_VERSION=$BASE_VERSION" >> "$GITHUB_ENV"
           echo "PACKAGE=$PACKAGE" >> "$GITHUB_ENV"
+          echo "SCHEMA=$SCHEMA" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/proof"
           df -h .
       - &tools
@@ -152,7 +153,7 @@ jobs:
       - *checkout
       - *tools
       - *install
-      - run: vp test run scripts/fork/update-txcode-macos.test.ts apps/desktop/src apps/server/src/usage/UsageFeed.test.ts
+      - run: vp test run scripts/fork/update-txcode-macos.test.ts apps/server/src/usage/UsageFeed.test.ts $(git ls-files 'apps/desktop/src/*.test.ts' 'apps/desktop/src/*.test.tsx')
 
   published:
     needs: plan
@@ -160,7 +161,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        task: [feed]
+        task: [feed, rehearsal]
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
@@ -185,3 +186,29 @@ jobs:
       - *scripts
       - *download
       - run: bash "$TX_CI/package.sh" "${{ matrix.task }}"
+
+  restart:
+    needs: plan
+    if: contains(needs.plan.outputs.jobs, 'restart')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - name: Select recovery baseline and upstream regression test
+        run: |
+          source "$TX_CI/targets"
+          if [[ "$RESTART_SHA" != build ]]; then
+            git fetch --no-tags --depth=1 https://github.com/pingdotgg/t3code.git "$RESTART_SHA"
+            git checkout --detach "$RESTART_SHA"
+          fi
+          testfile=apps/server/src/orchestration-v2/ProjectionRecovery.test.ts
+          # Only the test from upstream #63450. All code under test is from the selected commit.
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/pingdotgg/t3code/e20cbbab2f50f20920f709a6f86d21f396755a7e/$testfile" > "$RUNNER_TEMP/recovery"
+          if ! grep -q 'a parent resumes its cut turn' "$testfile"; then
+            sed -i '/^import \* as EffectOutbox /a import * as EffectWorker from "./EffectWorker.ts";' "$testfile"
+            sed -n '/^it.effect("a parent resumes its cut turn/,$p' "$RUNNER_TEMP/recovery" >> "$testfile"
+          fi
+          grep -q 'a parent resumes its cut turn' "$testfile"
+      - *tools
+      - run: vp install --frozen-lockfile --filter=t3...
+      - run: cd apps/server && vp test run src/orchestration-v2/ProjectionRecovery.test.ts -t 'a parent resumes its cut turn'

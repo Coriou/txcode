@@ -41,8 +41,8 @@ assert.equal(sha, process.env.TX_SHA.slice(0,12));
 console.log("Embedded revision", sha);
 JS
 )
-find "$ASAR.unpacked" -name '*.node' > "$RUNNER_TEMP/native"
-grep -q '/pty.node$' "$RUNNER_TEMP/native"
+find "$ASAR.unpacked" -name '*.node' ! -path '*/prebuilds/linux-*/*' ! -path '*/prebuilds/win32-*/*' > "$RUNNER_TEMP/native"
+grep -q '/darwin-x64/pty.node$' "$RUNNER_TEMP/native"
 while IFS= read -r module; do
   lipo "$module" -verify_arch x86_64
 done < "$RUNNER_TEMP/native"
