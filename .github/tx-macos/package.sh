@@ -33,11 +33,13 @@ export ASAR="$app/Contents/Resources/app.asar"
 lipo "$EXE" -verify_arch x86_64
 codesign --verify --deep --strict "$app"
 codesign -dv --verbose=4 "$app" 2>&1 | grep 'Signature=adhoc'
-(cd scripts; node --input-type=module - <<'JS'
+(cd scripts; node --input-type=module - "$1" <<'JS'
 import {extractFile} from '@electron/asar';
 import assert from 'node:assert/strict';
 const sha = JSON.parse(extractFile(process.env.ASAR, 'package.json')).t3codeCommitHash;
-assert.equal(sha, process.env.TX_SHA.slice(0,12));
+assert.match(process.env.TX_SHA, /^[a-f0-9]{40}$/);
+assert.equal(sha, process.env.PACKAGE === "published" && process.argv[2] !== "smoke"
+  ? process.env.TX_SHA.slice(0, 12) : process.env.TX_SHA);
 console.log("Embedded revision", sha);
 JS
 )

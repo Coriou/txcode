@@ -134,6 +134,14 @@ def snapshot(path, expected):
                 next_run_at,last_run_at,last_run_status,run_count FROM scheduled_tasks ORDER BY task_id""",
         }
         state = {key: db.execute(sql).fetchall() for key, sql in queries.items()}
+        columns = {row[1] for row in db.execute("PRAGMA table_info(scheduled_tasks)")}
+        assert ("gate_script" in columns) == (expected >= 135)
+        assert ("send_mode" in columns) == (expected >= 144)
+        if expected >= 144:
+            overrides = db.execute("""SELECT task_id, gate_script, send_mode FROM scheduled_tasks
+                WHERE gate_script IS NOT NULL OR send_mode != 'queue' ORDER BY task_id""").fetchall()
+            if overrides:
+                state["overrides"] = overrides
         state.update(threads=threads, attachment=(path.parent / "attachments" / (attachment + ".txt")).read_bytes())
         print("Verified", schema, {k: len(v) for k, v in state.items()}, flush=True)
         return state
@@ -149,7 +157,56 @@ def info(app):
     return plistlib.loads((app / "Contents/Info.plist").read_bytes())
 
 
-def start(app, home, interrupt=False):
+def check_drain(path):
+    query = f"""SELECT subagent_id FROM {prefix}subagents
+        WHERE origin='app_owned' AND (status NOT IN ('completed','failed','cancelled','interrupted')
+        OR coalesce(completion_delivery_state,'') NOT IN ('acknowledged','delivered','disposed'))"""
+    with database(path) as db:
+        assert not db.execute(query).fetchall()
+        for state in ("pending", "claimed", None):
+            db.execute(f"""UPDATE {prefix}subagents SET completion_delivery_state=?
+                WHERE subagent_id='child-6' AND status='completed'""", (state,))
+            assert db.execute(query).fetchall() == [("child-6",)]
+        db.rollback()
+        assert not db.execute(query).fetchall()
+        print("Drain check caught completed children with pending, claimed or missing delivery")
+
+
+def seed_history(home, directory):
+    profile = home / "sample"
+    sessions = profile / "sessions"
+    sessions.mkdir(parents=True)
+    settings = directory / "settings.json"
+    config = json.loads(settings.read_text()) if settings.exists() else {}
+    config["providerInstances"] = {"codex": dict(driver="codex", enabled=True,
+        usageAccess="allowed", config=dict(homePath=str(profile)))}
+    settings.write_text(json.dumps(config))
+    when = int(time.time() * 1000)
+    missing = str(sessions / "removed.jsonl")
+    row = [when, 0, 0, 17, 0, 0, 5, 0, None, None, 0, None]
+    entry = dict(s=123, m=when, p="codex", r=[row], t=[], mr=0, o=0, gl=0, gh=0, cs=None)
+    legacy = dict(version=18, models=["gpt-5"], sessions=["removed"], files={missing: entry})
+    (directory / "usage-scan-cache-v18.json").write_text(json.dumps(legacy))
+    return legacy
+
+
+def verify_history(directory, expected, version):
+    document = json.loads((directory / f"usage-scan-cache-v{version}.json").read_text())
+    assert document["version"] == version
+    for path, entry in expected["files"].items():
+        assert not Path(path).exists()
+        actual = document["files"][path]
+        assert actual["p"] == "codex" and len(actual["r"]) == 1
+        row, = actual["r"]
+        original, = entry["r"]
+        assert row[0] == original[0] and row[3:] == original[3:]
+        assert document["sessions"][row[2]] == expected["sessions"][original[2]]
+        assert document["models"][row[1]] == expected["models"][original[1]]
+    print("Verified deleted transcript history", version, len(expected["files"]), flush=True)
+    return document
+
+
+def start(app, home, interrupt=False, history=None):
     contents = app / "Contents"
     env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home),
                ELECTRON_RUN_AS_NODE="1", T3CODE_TELEMETRY_ENABLED="false",
@@ -186,14 +243,28 @@ def start(app, home, interrupt=False):
                 try:
                     with urllib.request.urlopen("http://127.0.0.1:4556/api/auth/session", timeout=10) as response:
                         assert response.status == 200
-                        return
+                        break
                 except urllib.error.HTTPError as error:
                     if error.code != 503:
                         raise
                     time.sleep(0.5)
                 except urllib.error.URLError:
                     time.sleep(0.5)
-            raise TimeoutError("packaged server")
+            else:
+                raise TimeoutError("packaged server")
+            if history:
+                directory = home / ".txcode/userdata"
+                since = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 86400))
+                report = subprocess.check_output(
+                    [*args[:2], "usage", "tokens", "--since", since],
+                    cwd=home, env=env, timeout=60)
+                assert json.loads(report)["totalTokens"] == 22 * len(history["files"])
+                deadline = time.monotonic() + 30
+                while (directory / "usage-scan-cache-v18.json").exists():
+                    if time.monotonic() > deadline:
+                        raise TimeoutError("usage cache migration")
+                    time.sleep(0.25)
+                verify_history(directory, history, 22)
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -213,7 +284,9 @@ def rehearse(root):
     shutil.copyfile("scripts/fixtures/desktop-launch/statev2.sqlite", data)
     start(previous, home)
     seed(data)
+    history = seed_history(home, data.parent) if head >= 178 else None
     baseline = snapshot(data, 133)
+    check_drain(data)
     dmg = next((temp / "out").glob("*.dmg"))
     (assets / dmg.name).symlink_to(dmg)
     sums = assets / "SHA256SUMS"
@@ -254,10 +327,11 @@ exec /usr/bin/curl "${args[@]}"'''}
         assert info(previous)["CFBundleShortVersionString"] == base
         shutil.copyfile(temp / "out/SHA256SUMS", sums)
         updater("update", "--version", tag)
-        server.shutdown()
         backup, = [b for b in backups.iterdir() if (b / "complete").exists()]
         assert "clone\tyes" in (backup / "manifest").read_text()
         compare(backup / "userdata/statev2.sqlite", 133, baseline)
+        if history:
+            assert verify_history(backup / "userdata", history, 18) == history
         installed, = apps.glob("*.app")
         assert info(installed)["CFBundleShortVersionString"] == version
         # Hold the transaction open long enough to interrupt the actual writer.
@@ -271,11 +345,21 @@ exec /usr/bin/curl "${args[@]}"'''}
         compare(data, 138, baseline)
         with database(data) as db:
             db.execute("DROP TRIGGER interrupt")
-        start(installed, home)
+        start(installed, home, history=history)
         compare(data, head, baseline)
+        if history:
+            current = verify_history(data.parent, history, 22)
+            changes = data.parent / "usage-scan-cache-v22.json.changes"
+            if not changes.exists():
+                changes.write_text(json.dumps(dict(version=22, baseId=current["baseId"],
+                                                   models=[], sessions=[], files={})))
+            overlay = changes.read_bytes()
         with database(data) as db:
             db.execute("UPDATE projection_projects SET title='upgrade marker'")
+            db.execute("""UPDATE scheduled_tasks SET gate_script='exit 1', send_mode='auto'
+                WHERE task_id='schedule-0'""")
         changed = snapshot(data, head)
+        assert changed["overrides"] == [("schedule-0", "exit 1", "auto")]
         assert changed != baseline
         updater("rollback", backup.name, expected=6, message="enabled schedule")
         compare(data, head, changed)
@@ -285,7 +369,31 @@ exec /usr/bin/curl "${args[@]}"'''}
         compare(data, 133, baseline)
         safety, = [b for b in backups.iterdir() if b != backup and (b / "complete").exists()]
         compare(safety / "userdata/statev2.sqlite", head, changed)
+        print("Gate and automatic send retained only in safety backup, original enabled schedule restored")
         print("Verified restored profile and rollback safety backup")
+        if history:
+            assert verify_history(safety / "userdata", history, 22) == current
+            assert (safety / "userdata" / changes.name).read_bytes() == overlay
+            assert not changes.exists() and not (data.parent / "usage-scan-cache-v22.json").exists()
+            assert verify_history(data.parent, history, 18) == history
+            start(restored, home)
+            compare(data, 133, baseline)
+            assert verify_history(data.parent, history, 18) == history
+            # A stale v22 would mask usage saved only during the rollback interval.
+            first, = history["files"].keys()
+            extra = json.loads(json.dumps(history["files"][first]))
+            extra["r"][0][2] = 1
+            history["sessions"].append("rollback")
+            history["files"][str(Path(first).with_name("rollback.jsonl"))] = extra
+            (data.parent / "usage-scan-cache-v18.json").write_text(json.dumps(history))
+            updater("update", "--version", tag)
+            retried, = apps.glob("*.app")
+            assert info(retried)["CFBundleShortVersionString"] == version
+            start(retried, home, history=history)
+            compare(data, head, baseline)
+            verify_history(data.parent, history, 22)
+            print("Verified both missing transcripts after second update")
+        server.shutdown()
 
 
 with tempfile.TemporaryDirectory(dir="/private/tmp") as root:

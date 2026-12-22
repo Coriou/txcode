@@ -146,6 +146,11 @@ jobs:
           DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
         run: |
           xcodebuild -version
+          test "$(git rev-parse HEAD)" = "$TX_SHA"
+          git diff --exit-code
+          # The packager abbreviates HEAD to 12 digits. Retain the full revision in this artifact.
+          sed -i '' 's/"rev-parse", "--short=12", "HEAD"/"rev-parse", "HEAD"/' scripts/build-desktop-artifact.ts
+          git diff -- scripts/build-desktop-artifact.ts
           export TMPDIR="$(cd "$TMPDIR" && pwd -P)"
           env -u GITHUB_REPOSITORY -u T3CODE_DESKTOP_UPDATE_REPOSITORY T3CODE_DESKTOP_SIGNED=false \
             vp run dist:desktop:dmg:x64 --build-version "$VERSION" --output-dir "$RUNNER_TEMP/out"
@@ -264,11 +269,11 @@ jobs:
 
   shortcuts:
     needs: plan
-    if: contains(needs.plan.outputs.jobs, 'shortcuts')
+    if: contains(needs.plan.outputs.jobs, 'shortcuts') || contains(needs.plan.outputs.jobs, 'pins')
     strategy:
       fail-fast: false
       matrix:
-        source: [build, upstream]
+        source: ${{ fromJSON(contains(needs.plan.outputs.jobs, 'shortcuts') && '["build","upstream"]' || '["build"]') }}
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
@@ -281,22 +286,15 @@ jobs:
       - *tools
       - *install
       - run: node apps/web/node_modules/playwright/cli.js install --only-shell chromium
-      - run: |
+      - if: matrix.source == 'build' && contains(needs.plan.outputs.jobs, 'pins')
+        run: |
+          cd apps/web
+          vp test run src/components/Sidebar.browser.test.tsx -t 'reorders among the pins'
+      - if: "!cancelled() && contains(needs.plan.outputs.jobs, 'shortcuts')"
+        run: |
           cd apps/web
           vp test run src/keybindings.test.ts src/components/chat/useChatShortcuts.browser.test.tsx \
             src/shortcuts/dispatcher.browser.test.ts src/shortcuts/chatRouteCommands.browser.test.ts
-
-      - name: Check the Find and branch conflict with Command on macOS
-        if: failure()
-        run: |
-          cd apps/web
-          file=src/components/chat/useChatShortcuts.browser.test.tsx
-          # The stock test uses Control for both the custom binding and the Find keys.
-          # Recheck with Command in a separate step, preserving the original failure.
-          sed -i '' -e '/^function ChatWithFindBar(/,/^}/s/ctrl("g", "composer.branch", true)/{ command: "composer.branch", shortcut: { key: "g", metaKey: true, ctrlKey: false, shiftKey: true, altKey: false, modKey: false } }/' \
-            -e '/^it("steps an open find before the branch picker/,/^});/s/Control/Meta/g' "$file"
-          git diff -- "$file"
-          vp test run "$file" -t 'steps an open find before the branch picker'
 
   child:
     needs: plan
