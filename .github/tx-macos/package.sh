@@ -51,6 +51,7 @@ ELECTRON_RUN_AS_NODE=1 "$EXE" -e 'require(process.env.ASAR + "/node_modules/node
 case "$1" in
   smoke)
     runtime=$(node -p process.execPath)
+    export T3CODE_ENVIRONMENT_LABEL="Launch fixture"
     export HOME="$RUNNER_TEMP/isolated" CFFIXED_USER_HOME="$RUNNER_TEMP/isolated"
     mkdir -p "$HOME"
     cat > "$RUNNER_TEMP/launch" <<'SH'
