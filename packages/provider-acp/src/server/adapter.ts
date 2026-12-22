@@ -2690,7 +2690,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   yield* mcpSessions.recoversToolResultImages(options.instanceId);
   const { flavor, selfInvocation: self } = options;
-  const autoApprove = flavor.selectAutoApprovedPermissionOption ?? selectAutoApprovedPermissionOption;
+  const autoApprove =
+    flavor.selectAutoApprovedPermissionOption ?? selectAutoApprovedPermissionOption;
   const selectOption = flavor.selectPermissionOptionId ?? selectPermissionOptionId;
   const callLauncher = yield* writeAcpMcpCallLauncher(host.paths.stateDir);
   const resolveExecutable = yield* SpawnExecutableResolution;
@@ -9133,9 +9134,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 });
               }
               const response = permissionOutcome(
-                decision === "cancel"
-                  ? undefined
-                  : selectOption(answerableParams, decision),
+                decision === "cancel" ? undefined : selectOption(answerableParams, decision),
               );
               const checked = yield* runRuntimeCallbackAtGeneration(
                 handlerGeneration,

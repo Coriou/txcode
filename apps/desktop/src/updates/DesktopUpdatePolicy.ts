@@ -87,14 +87,12 @@ const make = Effect.gen(function* () {
 export const layer = Layer.effect(
   DesktopUpdatePolicy,
   make.pipe(
-    Effect.map(
-      (policy): UpdatePolicy => ({
-        mode: "off",
-        feedUrl: undefined,
-        allowNightly: false,
-        message: policy.mode === "off" ? policy.message : "Tx Code updates are installed manually.",
-      }),
-    ),
+    Effect.map((policy): UpdatePolicy => ({
+      mode: "off",
+      feedUrl: undefined,
+      allowNightly: false,
+      message: policy.mode === "off" ? policy.message : "Tx Code updates are installed manually.",
+    })),
   ),
 );
 
