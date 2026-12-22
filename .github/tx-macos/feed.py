@@ -39,6 +39,9 @@ def provider(index):
             method = frame["method"]
             with (Path.home() / "calls").open("a") as out:
                 print(index, method, file=out)
+            if method == "model/list":
+                stamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
+                (Path(os.environ["CODEX_HOME"]) / "models_cache.json").write_text(json.dumps(dict(fetched_at=stamp)))
             result = results.get(method, dict(data=[], nextCursor=None))
             print(json.dumps(dict(id=frame["id"], result=result)), flush=True)
 
@@ -101,15 +104,19 @@ def check(home, count):
                             return
                     else:
                         data = get(3770, "/usage.json")
-                        break
+                        assert b"@" not in data
+                        accounts = [a for p in json.loads(data)["limits"] if p["provider"] == "codex"
+                                    for w in p["windows"] if w["kind"] == "weekly" for a in w["byAccount"]]
+                        if accounts:
+                            print("Weekly rows", len(accounts), "fixture labels",
+                                  [a["name"] in ("Sample 1", "Sample 2") for a in accounts])
+                        if len(accounts) >= count:
+                            break
                 except ConnectionRefusedError:
                     pass
                 time.sleep(0.5)
             else:
                 raise TimeoutError("server readiness")
-            assert b"@" not in data
-            accounts = [a for p in json.loads(data)["limits"] if p["provider"] == "codex"
-                        for w in p["windows"] if w["kind"] == "weekly" for a in w["byAccount"]]
             assert sorted(a["name"] for a in accounts) == [f"Sample {i+1}" for i in range(count)]
             for a in accounts:
                 i = int(a["name"][-1])

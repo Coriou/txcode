@@ -14,11 +14,13 @@ jobs:
       jobs: ${{ steps.plan.outputs.JOBS }}
       sizes: ${{ steps.plan.outputs.SIZES }}
       package: ${{ steps.plan.outputs.PACKAGE }}
+      probes: ${{ steps.plan.outputs.PROBES }}
     steps:
       - id: plan
         run: |
           curl -fsSL --retry 3 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/.github/tx-macos/targets" > targets
           source targets
+          echo "PROBES=$(jq -cn --arg jobs "$JOBS" '$jobs | split(" ") | map(select(. == "feed" or . == "rehearsal"))')" >> "$GITHUB_OUTPUT"
           echo "SIZES=$SIZES" >> "$GITHUB_OUTPUT"
           echo "JOBS=$JOBS" >> "$GITHUB_OUTPUT"
           echo "PACKAGE=$PACKAGE" >> "$GITHUB_OUTPUT"
@@ -166,15 +168,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        task: [feed, rehearsal]
+        task: ${{ fromJSON(needs.plan.outputs.probes) }}
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
       - *checkout
       - *tools
       - *scripts
-      - if: contains(needs.plan.outputs.jobs, matrix.task)
-        run: bash "$TX_CI/package.sh" "${{ matrix.task }}"
+      - run: bash "$TX_CI/package.sh" "${{ matrix.task }}"
 
   candidate:
     needs: [plan, build]
@@ -182,7 +183,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        task: [feed, rehearsal]
+        task: ${{ fromJSON(needs.plan.outputs.probes) }}
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps:
