@@ -2,6 +2,11 @@
 set -euo pipefail
 cd "$GITHUB_WORKSPACE"
 
+if [[ -f scripts/fork/update-txcode-macos.test.ts && ( $JOB == packages-* || $JOB == changed ) ]]; then
+  export BASH_ENV="$RUNNER_TEMP/tx/updater-fixture.sh"
+  echo "Updater unit tests use Darwin command fixtures on Linux. Verify APFS on macOS." >> "$GITHUB_STEP_SUMMARY"
+fi
+
 failed=0
 check() {
   echo "::group::$*"

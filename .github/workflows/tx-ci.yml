@@ -67,7 +67,7 @@ jobs:
         if: matrix.job == 'changed' || matrix.job == 'build' || startsWith(matrix.job, 'packages')
         run: |
           sudo apt-get -o Acquire::Retries=3 update -qq
-          sudo apt-get install -y libsecret-1-dev pkg-config xvfb
+          sudo apt-get install -y libsecret-1-dev pkg-config xvfb sqlite3 gawk
       - uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --frozen-lockfile
@@ -103,7 +103,19 @@ jobs:
           if ldd "$browser" | grep '=> not found'; then
             node apps/web/node_modules/playwright/cli.js install-deps chromium
           fi
-          echo "T3CODE_TEST_HEADLESS_SHELL=$browser" >> "$GITHUB_ENV"
+          if [[ $JOB == server-* || $JOB == changed ]]; then
+            # Give only this Playwright binary the user namespace Chrome's sandbox needs.
+            profile=/etc/apparmor.d/t3-chrome-headless-shell
+            sudo tee "$profile" >/dev/null <<EOF
+            abi <abi/4.0>,
+            include <tunables/global>
+            profile t3-chrome-headless-shell $browser flags=(unconfined) {
+              userns,
+            }
+          EOF
+            sudo apparmor_parser -r "$profile"
+            echo "T3CODE_TEST_HEADLESS_SHELL=$browser" >> "$GITHUB_ENV"
+          fi
       - name: Run checks
         run: bash "$RUNNER_TEMP/tx/run.sh"
       - name: Measurements
