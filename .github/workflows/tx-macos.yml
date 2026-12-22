@@ -12,12 +12,14 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       jobs: ${{ steps.plan.outputs.JOBS }}
+      sizes: ${{ steps.plan.outputs.SIZES }}
       package: ${{ steps.plan.outputs.PACKAGE }}
     steps:
       - id: plan
         run: |
           curl -fsSL --retry 3 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/.github/tx-macos/targets" > targets
           source targets
+          echo "SIZES=$SIZES" >> "$GITHUB_OUTPUT"
           echo "JOBS=$JOBS" >> "$GITHUB_OUTPUT"
           echo "PACKAGE=$PACKAGE" >> "$GITHUB_OUTPUT"
 
@@ -27,10 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: macos-15-intel, mb: 750 }
-          - { os: macos-15-intel, mb: 3000 }
-          - { os: ubuntu-24.04, mb: 14000 }
+        include: ${{ fromJSON(needs.plan.outputs.sizes) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -56,7 +55,7 @@ jobs:
         run: |
           df -h "$RUNNER_TEMP"
           cd apps/server
-          cp "$RUNNER_TEMP/.github/tx-macos/"*.mjs .
+          cp "$RUNNER_TEMP/.github/tx-macos/"{disk,populate}.mjs .
           python3 - <<'PY'
           from pathlib import Path
           file = Path('src/persistence/Migrations.ts')
@@ -104,6 +103,7 @@ jobs:
         run: vp install --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
       - name: Build unsigned Intel package
         run: |
+          export TMPDIR="$(cd "$TMPDIR" && pwd -P)"
           env -u GITHUB_REPOSITORY -u T3CODE_DESKTOP_UPDATE_REPOSITORY T3CODE_DESKTOP_SIGNED=false \
             vp run dist:desktop:dmg:x64 --build-version "$VERSION" --output-dir "$RUNNER_TEMP/out"
           cd "$RUNNER_TEMP/out"
@@ -157,7 +157,7 @@ jobs:
 
   published:
     needs: plan
-    if: needs.plan.outputs.package == 'published'
+    if: needs.plan.outputs.package == 'published' && (contains(needs.plan.outputs.jobs, 'feed') || contains(needs.plan.outputs.jobs, 'rehearsal'))
     strategy:
       fail-fast: false
       matrix:

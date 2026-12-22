@@ -5,4 +5,5 @@ BASE_VERSION=0.1.16-nightly.20261209.5954
 PACKAGE=published
 SCHEMA=147
 RESTART_SHA=$DISK_SHA
-JOBS="tests feed rehearsal restart"
+JOBS="disk build"
+SIZES='[{"os":"macos-15-intel","mb":14000}]'

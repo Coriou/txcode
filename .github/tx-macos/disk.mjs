@@ -30,6 +30,7 @@ if (process.platform === "darwin") {
 console.log("baseline", { bytes, before, cloneCost: before - free() });
 let peak = 0, row, start, previous = 0, salt, timer;
 const privatePages = new Set();
+const started = performance.now();
 function sample() {
   const loss = before - free();
   peak = Math.max(peak, loss);
@@ -85,6 +86,7 @@ try {
   clearInterval(timer);
 }
 sample();
+console.log("migration", { wallMs: performance.now() - started, maxRSSKiB: process.resourceUsage().maxRSS });
 console.log("result", { bytes, peak, after: before - free(), growth: statSync(path).size - bytes });
 const db = new DatabaseSync(path, { readOnly: true });
 assert.equal(db.prepare("SELECT MAX(migration_id) AS id FROM effect_sql_migrations").get().id, 178);
