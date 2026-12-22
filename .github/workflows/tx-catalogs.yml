@@ -1,0 +1,55 @@
+# Fork: regenerates committed catalogs and generated files, and hands back the difference as a patch.
+name: Tx catalogs
+
+on:
+  push:
+    branches: ["tx/catalogs-**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tx-catalogs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  generate:
+    if: github.repository == 'Coriou/txcode'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        run: |
+          set -euo pipefail
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git fetch --no-tags --filter=blob:none --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --frozen-lockfile
+          save-pnpm-store: false
+      - name: Generate
+        run: |
+          for package in @t3tools/web @t3tools/mobile @t3tools/desktop; do
+            vp run --filter "$package" i18n:generate || echo "- $package i18n:generate failed" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          vp run html-render:generate || echo "- html-render:generate failed" | tee -a "$GITHUB_STEP_SUMMARY"
+          vp run check --fix > "$RUNNER_TEMP/check.log" 2>&1 || echo "- check still has errors after --fix" | tee -a "$GITHUB_STEP_SUMMARY"
+          tail -60 "$RUNNER_TEMP/check.log"
+          git diff --stat | tail -40 | tee -a "$GITHUB_STEP_SUMMARY"
+          git diff --binary > "$RUNNER_TEMP/generated.patch"
+          vp run i18n:check > "$RUNNER_TEMP/i18n-check.log" 2>&1 || true
+          tail -40 "$RUNNER_TEMP/i18n-check.log"
+          vp run i18n:untranslated > "$RUNNER_TEMP/untranslated.log" 2>&1 || true
+          tail -40 "$RUNNER_TEMP/untranslated.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: generated
+          retention-days: 1
+          path: |
+            ${{ runner.temp }}/generated.patch
+            ${{ runner.temp }}/check.log
+            ${{ runner.temp }}/i18n-check.log
+            ${{ runner.temp }}/untranslated.log
