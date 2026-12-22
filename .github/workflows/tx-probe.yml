@@ -1,0 +1,37 @@
+name: Tx probe
+on:
+  push:
+    branches: ["tx/probe-**"]
+permissions:
+  contents: read
+concurrency:
+  group: tx-probe-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  updater:
+    if: github.repository == 'Coriou/txcode'
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [with-change, without-change]
+    steps:
+      - name: Check out source
+        run: |
+          set -euo pipefail
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git fetch --no-tags --filter=blob:none --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --frozen-lockfile
+          save-pnpm-store: false
+      - name: Remove the change, keep its test
+        if: matrix.source == 'without-change'
+        run: |
+          git fetch -q --filter=blob:none --depth=1 origin 4793298db6848cbfe3717155228c6ee7d1f92c29
+          git checkout -q FETCH_HEAD -- scripts/fork/update-txcode-macos.sh
+      - run: vp test run scripts/fork/update-txcode-macos.test.ts
