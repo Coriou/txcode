@@ -77,7 +77,6 @@ jobs:
           node --version
           test "$(node -p process.versions.node)" = "$(jq -r .engines.node package.json)"
           jq -r .packageManager package.json
-          vp pm --version
           echo "electron=$(node -p "require('./apps/desktop/node_modules/electron/package.json').version")" >> "$GITHUB_ENV"
           echo "chromium=$(node -p "require('./apps/web/node_modules/playwright/package.json').version")" >> "$GITHUB_ENV"
       - name: Cache Electron
