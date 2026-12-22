@@ -174,6 +174,7 @@ import {
   useProjects,
   useServerConfigEnvironmentIds,
   useQuietThreadShells,
+  readEnvironmentSnoozeSpacingMinutes,
   readEnvironmentThreadGroupsEnabled,
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
@@ -1672,7 +1673,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       spacingMinutes:
         (environmentId === null
           ? undefined
-          : serverConfigs.get(environmentId)?.settings.snoozeSpacingMinutes) ??
+          : readEnvironmentSnoozeSpacingMinutes(environmentId)) ??
         DEFAULT_SERVER_SETTINGS.snoozeSpacingMinutes,
     };
   };

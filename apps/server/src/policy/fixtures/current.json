@@ -86,6 +86,7 @@
     "simlockDeviceHosts": { "value": [], "locked": true },
     "simlockDeviceHostsEnabled": { "value": false, "locked": true },
     "snoozeLimitedThreads": { "value": false, "locked": true },
+    "snoozeSpacingMinutes": { "value": 5, "locked": true },
     "snoozePresets": {
       "value": [
         { "kind": "after", "minutes": 60 },
