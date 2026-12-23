@@ -49,11 +49,11 @@ def connect(path, closed):
     return db
 
 
-def show(label, rows):
+def show(label, rows, most=8):
     lines = [f"{label} : {len(rows)}"]
-    lines += [f"      - {str(row[0] or 'sans titre')[:70]}" for row in rows[:8]]
-    if len(rows) > 8:
-        lines.append(f"      … et {len(rows) - 8} autres")
+    lines += [f"      - {str(row[0] or 'sans titre')[:70]}" for row in rows[:most]]
+    if most and len(rows) > most:
+        lines.append(f"      … et {len(rows) - most} autres")
     return "\n".join(lines)
 
 
@@ -203,6 +203,9 @@ def after():
         missing = before_rows - after_rows
         text = f"{label} : {len(before_rows)} avant, {len(missing)} manquant(s) ou changé(s)"
         (stop if missing else fine).append(text)
+    path = args.records / "taches-programmees.json"
+    if path.exists():
+        look.append(show("tâches programmées à remettre en marche", [(t["title"],) for t in json.loads(path.read_text()).values()], None))
     finish("Tout est là. Remettez les tâches programmées en marche, puis les bureaux.",
            "Une différence peut venir de ce que vous avez fait depuis. Sinon, ne travaillez pas encore et montrez ce message.")
 

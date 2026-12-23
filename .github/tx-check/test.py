@@ -133,7 +133,7 @@ check("apres", 1, "133 sur 178")
 shutil.rmtree(app)
 subprocess.run(["/bin/cp", "-cR", temp / "Tx Code.app", app], check=True)
 start(app, home)
-check("apres", 0, "Tout est là", "messages : 30")
+check("apres", 0, "Tout est là", "remettre en marche : 2")
 upgraded = root / "upgraded.sqlite"
 shutil.copyfile(data, upgraded)
 for sql in (f"DELETE FROM {prefix}messages WHERE message_id='thread-0-00007'",
