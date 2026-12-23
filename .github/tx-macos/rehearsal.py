@@ -285,6 +285,11 @@ def rehearse(root):
     start(previous, home)
     seed(data)
     history = seed_history(home, data.parent) if head >= 178 else None
+    pad = int(os.environ.get("PAD_MB") or 0)
+    if pad:
+        with database(data) as db:
+            db.execute("CREATE TABLE padding (x BLOB)")
+            db.executemany("INSERT INTO padding VALUES (randomblob(1048576))", [()] * pad)
     baseline = snapshot(data, 133)
     check_drain(data)
     dmg = next((temp / "out").glob("*.dmg"))
@@ -326,9 +331,9 @@ exec /usr/bin/curl "${args[@]}"'''}
         compare(data, 133, baseline)
         assert info(previous)["CFBundleShortVersionString"] == base
         shutil.copyfile(temp / "out/SHA256SUMS", sums)
-        updater("update", "--version", tag)
+        updater("update", "--version", tag, message="statev2.sqlite: copy read back, SHA-256 identical")
         backup, = [b for b in backups.iterdir() if (b / "complete").exists()]
-        assert "clone\tyes" in (backup / "manifest").read_text()
+        assert "clone\tno" in (backup / "manifest").read_text()
         compare(backup / "userdata/statev2.sqlite", 133, baseline)
         if history:
             assert verify_history(backup / "userdata", history, 18) == history
@@ -363,11 +368,14 @@ exec /usr/bin/curl "${args[@]}"'''}
         assert changed != baseline
         updater("rollback", backup.name, expected=6, message="enabled schedule")
         compare(data, head, changed)
+        original = data.stat().st_ino
         updater("rollback", backup.name, "--accept-pending")
         restored, = apps.glob("*.app")
         assert info(restored)["CFBundleShortVersionString"] == base
         compare(data, 133, baseline)
         safety, = [b for b in backups.iterdir() if b != backup and (b / "complete").exists()]
+        assert (safety / "userdata/statev2.sqlite").stat().st_ino == original, "moved, not copied"
+        assert not (safety / "restoring").exists()
         compare(safety / "userdata/statev2.sqlite", head, changed)
         print("Gate and automatic send retained only in safety backup, original enabled schedule restored")
         print("Verified restored profile and rollback safety backup")

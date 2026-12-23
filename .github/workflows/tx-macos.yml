@@ -15,6 +15,7 @@ jobs:
       sizes: ${{ steps.plan.outputs.SIZES }}
       package: ${{ steps.plan.outputs.PACKAGE }}
       probes: ${{ steps.plan.outputs.PROBES }}
+      published: ${{ steps.plan.outputs.PUBLISHED }}
     steps:
       - id: plan
         run: |
@@ -22,6 +23,7 @@ jobs:
           source targets
           echo "PROBES=$(jq -cn --arg jobs "$JOBS" '$jobs | split(" ") | map(select(. == "feed" or . == "rehearsal"))')" >> "$GITHUB_OUTPUT"
           echo "SIZES=$SIZES" >> "$GITHUB_OUTPUT"
+          echo "PUBLISHED=$PUBLISHED" >> "$GITHUB_OUTPUT"
           echo "JOBS=$JOBS" >> "$GITHUB_OUTPUT"
           echo "PACKAGE=$PACKAGE" >> "$GITHUB_OUTPUT"
 
@@ -125,6 +127,10 @@ jobs:
           if [[ "$BUILD_SHA" != "$GITHUB_SHA" ]]; then git fetch --no-tags --depth=1 origin "$BUILD_SHA"; fi
           git sparse-checkout set --no-cone '/*' '!/.repos/'
           git checkout --detach "$BUILD_SHA"
+          if [[ -n "$UPDATER_SHA" ]]; then
+            git fetch --no-tags --depth=1 origin "$UPDATER_SHA"
+            git checkout "$UPDATER_SHA" -- scripts/fork
+          fi
           echo "TX_CI=$ci" >> "$GITHUB_ENV"
           echo "TX_SHA=$BUILD_SHA" >> "$GITHUB_ENV"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
@@ -210,18 +216,37 @@ jobs:
           export TMPDIR="$(cd "$TMPDIR" && pwd -P)"
           vp test run --maxWorkers=2 scripts/fork/update-txcode-macos.test.ts apps/server/src/usage/UsageFeed.test.ts $(git ls-files 'apps/desktop/src/*.test.ts' 'apps/desktop/src/*.test.tsx')
 
+  updater:
+    needs: plan
+    if: contains(needs.plan.outputs.jobs, 'updater')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-26-intel]
+        part: [tests, finish, return, update]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - *checkout
+      - *tools
+      - *install
+      - name: Run the updater test, or kill the updater at every rename
+        run: |
+          export TMPDIR="$(cd "$TMPDIR" && pwd -P)"
+          if [[ "${{ matrix.part }}" == tests ]]; then
+            vp test run scripts/fork/update-txcode-macos.test.ts
+          else
+            cat "$TX_CI/interrupt.ts" >> scripts/fork/update-txcode-macos.test.ts
+            vp test run scripts/fork/update-txcode-macos.test.ts -t 'then: ${{ matrix.part }}'
+          fi
+
   published:
     needs: plan
     if: needs.plan.outputs.package == 'published' && (contains(needs.plan.outputs.jobs, 'feed') || contains(needs.plan.outputs.jobs, 'rehearsal'))
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { task: smoke, os: macos-15-intel }
-          - { task: feed, os: macos-15-intel }
-          - { task: feed, os: macos-26-intel }
-          - { task: rehearsal, os: macos-15-intel }
-          - { task: rehearsal, os: macos-26-intel }
+        include: ${{ fromJSON(needs.plan.outputs.published) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -229,6 +254,8 @@ jobs:
       - *tools
       - *scripts
       - run: bash "$TX_CI/package.sh" "${{ matrix.task }}"
+        env:
+          PAD_MB: ${{ matrix.pad }}
       - if: matrix.task == 'smoke'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

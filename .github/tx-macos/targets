@@ -5,7 +5,11 @@ SCHEMA=178
 BASE_VERSION=0.1.16-nightly.20261209.5954
 # Set PACKAGE=published to use release files for the feed and rollback checks.
 PACKAGE=published
-JOBS="feed rehearsal"
+JOBS="rehearsal updater"
+# Take scripts/fork from this commit; empty keeps the one of BUILD_SHA.
+UPDATER_SHA=3037fb8aff4306c0ce505541294a52f25aeedaec
+# Published-file checks. pad adds that many MB of random data to the round trip.
+PUBLISHED='[{"task":"rehearsal","os":"macos-15-intel","pad":1200},{"task":"rehearsal","os":"macos-26-intel","pad":0}]'
 RESTART_SHA=build
 WEB_BASE=dae274ea78fb8dec8b156846eb5f3685ebf1001e
 # Add disk to JOBS to repeat the independent migration benchmarks.
