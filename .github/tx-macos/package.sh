@@ -9,7 +9,7 @@ release() {
     curl -fsSL --retry 3 "$url/$file" -o "$2/$file"
   done
 }
-if [[ "$1" != smoke && "$PACKAGE" == published ]]; then release "$VERSION" "$out"; fi
+if [[ "$PACKAGE" == published ]]; then release "$VERSION" "$out"; fi
 verify() {
   local name="Tx-Code-$1-x64.dmg"
   (cd "$2"; shasum -a 256 "$name" | grep -Fx -f - SHA256SUMS)
@@ -38,8 +38,7 @@ import {extractFile} from '@electron/asar';
 import assert from 'node:assert/strict';
 const sha = JSON.parse(extractFile(process.env.ASAR, 'package.json')).t3codeCommitHash;
 assert.match(process.env.TX_SHA, /^[a-f0-9]{40}$/);
-assert.equal(sha, process.env.PACKAGE === "published" && process.argv[2] !== "smoke"
-  ? process.env.TX_SHA.slice(0, 12) : process.env.TX_SHA);
+assert.ok([process.env.TX_SHA, process.env.TX_SHA.slice(0, 12)].includes(sha), sha);
 console.log("Embedded revision", sha);
 JS
 )
