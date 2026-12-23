@@ -218,9 +218,10 @@ jobs:
       matrix:
         include:
           - { task: smoke, os: macos-15-intel }
-          - { task: smoke, os: macos-26-intel }
           - { task: feed, os: macos-15-intel }
+          - { task: feed, os: macos-26-intel }
           - { task: rehearsal, os: macos-15-intel }
+          - { task: rehearsal, os: macos-26-intel }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
