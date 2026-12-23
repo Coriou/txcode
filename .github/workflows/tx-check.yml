@@ -1,0 +1,37 @@
+name: Tx update check probe
+on:
+  push:
+    branches: ["tx/probe-check"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    if: github.repository == 'Coriou/txcode'
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    env:
+      VERSION: 0.1.18-nightly.20261222.6640
+      BASE_VERSION: 0.1.16-nightly.20261209.5954
+      SCHEMA: "178"
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          git init .
+          git fetch --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git sparse-checkout set --no-cone '/.github/' '/scripts/'
+          git checkout --detach FETCH_HEAD
+      - run: |
+          app() {
+            hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/mount" "$1"
+            ditto "$RUNNER_TEMP/mount/Tx Code.app" "$2"
+            hdiutil detach "$RUNNER_TEMP/mount"
+          }
+          base="Tx-Code-$BASE_VERSION-x64.dmg"
+          curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/v$BASE_VERSION/$base" -o "$RUNNER_TEMP/$base" &
+          gh run download 51200938445 -R "$GITHUB_REPOSITORY" -n intel-dmg -D "$RUNNER_TEMP/out"
+          wait
+          (cd "$RUNNER_TEMP/out"; shasum -a 256 -c SHA256SUMS; grep -q '^b7b31c98f68ab95e751d1df2d73dbd084f097f1b2c8a5ab319b841a1e939fade ' SHA256SUMS)
+          app "$RUNNER_TEMP/$base" "$RUNNER_TEMP/previous.app"
+          app "$RUNNER_TEMP/out/Tx-Code-$VERSION-x64.dmg" "$RUNNER_TEMP/Tx Code.app"
+      - run: python3 .github/tx-check/test.py
