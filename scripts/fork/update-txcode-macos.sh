@@ -12,7 +12,7 @@ Installs the newest Tx Code nightly for this Mac after backing up your app data.
 Commands:
   update          Default. Download, verify, quit Tx Code, back up, install, reopen.
   status          Show the installed and latest versions and the backups on disk.
-  rollback [ID]   Restore an earlier app and its data. Current state is backed up first.
+  rollback [ID]   Restore an earlier app and its data. Current state is set aside first.
   prune-legacy    Delete backups made by older versions of this script (asks first).
 
 Options:
@@ -24,7 +24,8 @@ Options:
   -h, --help      Show this help.
 
 Backups live in ~/Library/Application Support/txcode-desktop-backups; the newest 3
-are kept. They hold databases, settings, secrets, attachments, usage history,
+are kept, and any backup of 2 GB or more stays until you remove it. They are slow,
+checked full copies, and the update stops if the disk stalls. They hold databases, settings, secrets, attachments, usage history,
 desktop storage and the previous app. Worktrees, logs and other caches are never
 copied or changed.
 
@@ -36,6 +37,9 @@ HELP
 readonly bundle_id=net.coriou.txcode
 readonly backup_format=txcode-backup-v3
 readonly keep_backups=3
+# Cloning or deleting a multi-GB database may have frozen a Mac, so the updater does neither.
+readonly copy_mb_s=40
+big_kb=2097152 stall_limit=5
 readonly E_FAIL=1 E_USAGE=2 E_CANCEL=3 E_RUNNING=4 E_NETWORK=5 E_SAFETY=6 E_SPACE=7
 # What first-launch migrations can change. Worktrees, logs, caches and browser artifacts are excluded.
 readonly databases=(statev2.sqlite state.sqlite)
@@ -122,7 +126,7 @@ apps=/Applications
 root="$HOME/Library/Application Support/txcode-desktop-backups"
 data1="$HOME/.txcode"
 data2="$HOME/Library/Application Support/txcode-v2"
-process_file='' clone_override='' quit_timeout=30 ancestry_file='' start_pid=$PPID
+process_file='' quit_timeout=30 ancestry_file='' start_pid=$PPID
 if [ "${TXCODE_UPDATE_FIXTURE:-}" = 1 ]; then
   sandbox=${TXCODE_UPDATE_FIXTURE_ROOT:?Fixture root required}
   [ -d "$sandbox" ] && [ ! -L "$sandbox" ] || die $E_FAIL 'Invalid fixture root.'
@@ -138,7 +142,8 @@ if [ "${TXCODE_UPDATE_FIXTURE:-}" = 1 ]; then
     [ ! -L "$path" ] || die $E_FAIL 'Fixture symlink refused.'
   done
   api=${TXCODE_UPDATE_API:-$api}
-  clone_override=${TXCODE_UPDATE_CLONE:-}
+  big_kb=${TXCODE_UPDATE_BIG_KB:-$big_kb}
+  stall_limit=${TXCODE_UPDATE_STALL:-$stall_limit}
   quit_timeout=${TXCODE_UPDATE_QUIT_TIMEOUT:-$quit_timeout}
   ancestry_file=${TXCODE_UPDATE_ANCESTRY:-/dev/null}
   start_pid=${TXCODE_UPDATE_START_PID:-$PPID}
@@ -153,7 +158,7 @@ fi
 umask 077
 created=$(mktemp -d "${TMPDIR:-/tmp}/txcode-update.XXXXXXXX") || die $E_FAIL 'Cannot create a temporary directory.'
 tmp=$(cd "$created" && pwd -P)
-mounted=0 locked=0 stage='' backup=''
+mounted=0 locked=0 stage='' backup='' watch_pid='' check_pid=''
 # Only ever remove the directory mktemp just created.
 workdir_ok() {
   [ -d "$tmp" ] && [ ! -L "$tmp" ] || return 1
@@ -164,6 +169,11 @@ app_move() { as_needed mv "$1" "$2"; }
 cleanup() {
   local status=$?
   trap - EXIT
+  local pid
+  for pid in $check_pid $watch_pid; do
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  done
   if [ "$mounted" = 1 ]; then
     hdiutil detach "$tmp/mount" -quiet 2>/dev/null || hdiutil detach "$tmp/mount" -force -quiet 2>/dev/null || true
     if mount | grep -F " on $tmp/mount " >/dev/null 2>&1; then
@@ -173,8 +183,10 @@ cleanup() {
     fi
   fi
   if [ -n "$stage" ] && { [ -e "$stage" ] || [ -L "$stage" ]; }; then as_needed rm -rf "$stage" || true; fi
-  if [ "$status" != 0 ] && [ -n "$backup" ] && [ -d "$backup" ] && [ ! -f "$backup/complete" ]; then
-    warn "Incomplete backup ${backup##*/} cannot be restored; the next run removes it."
+  if [ "$status" != 0 ] && [ "$command" = rollback ] && [ -f "$root/.rollback-in-progress" ]; then
+    warn "The rollback stopped midway. Keep Tx Code closed and run 'rollback ${rollback_id:-ID}' again to finish it."
+  elif [ "$status" != 0 ] && [ -n "$backup" ] && [ -d "$backup" ] && [ ! -f "$backup/complete" ]; then
+    warn "Incomplete backup ${backup##*/} cannot be restored. It was left in $root."
   fi
   if [ "$mounted" = 0 ] && workdir_ok; then rm -rf "$tmp"; fi
   if [ "$locked" = 1 ]; then rm -f "$root/.updater-lock/pid" && rmdir "$root/.updater-lock" || true; fi
@@ -190,7 +202,6 @@ plist() { plutil -extract "$2" raw -o - "$1/Contents/Info.plist" 2>/dev/null; }
 bundle_version() { [ "$(plist "$1" CFBundleIdentifier)" = "$bundle_id" ] && plist "$1" CFBundleShortVersionString; }
 human_kb() { awk -v k="$1" 'BEGIN { if (k >= 1048576) printf "%.1f GB", k / 1048576; else if (k >= 1024) printf "%.0f MB", k / 1024; else printf "%d KB", k }'; }
 size_kb() { du -sk "$1" | awk '{print $1}'; }
-sql_string() { printf '%s' "$1" | sed "s/'/''/g"; }
 fetch() {
   local mode=$1
   shift
@@ -308,8 +319,15 @@ is_v3() { [ -f "$root/$1/manifest" ] && [ ! -L "$root/$1/manifest" ] && [ "$(mge
 is_complete() { is_id "$1" && [ -d "$root/$1" ] && [ ! -L "$root/$1" ] && is_v3 "$1" && [ -f "$root/$1/complete" ]; }
 complete_ids() { backup_ids | while IFS= read -r id; do if is_complete "$id"; then printf '%s\n' "$id"; fi; done; }
 legacy_ids() { backup_ids | while IFS= read -r id; do if ! is_v3 "$id"; then printf '%s\n' "$id"; fi; done; }
+# Fails, keeping the backup, when it is too big to delete in one go.
 remove_backup() {
+  local kb
   is_id "$1" && [ ! -L "$root/$1" ] || die $E_SAFETY "Refusing to remove $root/$1."
+  kb=$(size_kb "$root/$1")
+  if [ "$kb" -ge "$big_kb" ]; then
+    info "Kept backup $1 ($(human_kb "$kb")): deleting this much at once may stall the disk."
+    return 1
+  fi
   rm -rf "${root:?}/$1" 2>/dev/null || as_needed rm -rf "${root:?}/$1"
 }
 prune() {
@@ -318,22 +336,101 @@ prune() {
     if [ "$kept" -lt "$keep_backups" ]; then
       kept=$((kept + 1))
     elif [ "$id" != "$protected" ]; then
-      info "Removing old backup $id"
-      remove_backup "$id"
+      if remove_backup "$id"; then info "Removed old backup $id"; fi
     fi
   done < <(complete_ids)
 }
 
-can_clone() {
-  local path mount_point target=$root
-  [ "$clone_override" != 0 ] || return 1
-  while [ ! -e "$target" ]; do target=$(dirname "$target"); done
-  for path in "$data1" "$data2"; do
-    [ ! -e "$path" ] || [ "$(stat -f %d "$path")" = "$(stat -f %d "$target")" ] || return 1
-  done
-  mount_point=$(df -P "$target" | awk 'NR == 2 { print $NF }')
-  mount | grep -F " on $mount_point (apfs" >/dev/null
+# Copies a file or folder at a steady pace, reads the copy back and compares both SHA-256 sums.
+# It never overwrites and never deletes; it stops at the first slow step or stall mark.
+IFS= read -r -d '' slow_copy_perl <<'PERL' || true
+use strict; use warnings;
+use Digest::SHA; use Fcntl qw(:DEFAULT :mode); use IO::Handle; use Time::HiRes ();
+my ($from, $to, $mb_s, $limit, $mark) = @ARGV;
+$| = 1;
+sub pump {
+  my ($in, $out, $name, $total, $verb) = @_;
+  my ($sum, $size, $shown) = (Digest::SHA->new(256), 0, 0);
+  while (1) {
+    my $start = Time::HiRes::time();
+    my $got = sysread $in, my $data, 16 << 20;
+    defined $got or die "cannot read $name: $!\n";
+    last unless $got;
+    for (my $sent = 0; $out && $sent < $got;) {
+      my $n = syswrite $out, $data, $got - $sent, $sent;
+      defined $n or die "cannot write the copy of $name: $!\n";
+      $sent += $n;
+    }
+    !$out || $out->sync or die "cannot flush the copy of $name: $!\n";
+    my $took = Time::HiRes::time() - $start;
+    die sprintf("the disk took %.1f s for one step of %s\n", $took, $name) if $took > $limit;
+    die "the disk stalled during the copy of $name\n" if -e $mark;
+    $sum->add($data);
+    $size += $got;
+    if ($size - $shown >= 1 << 30) {
+      printf "    %s: %.0f of %.0f GB %s\n", $name =~ s{.*/}{}r, $size / (1 << 30), $total / (1 << 30), $verb;
+      $shown = $size;
+    }
+    my $rest = $got / ($mb_s * 1e6) - (Time::HiRes::time() - $start);
+    Time::HiRes::sleep($rest) if $rest > 0;
+  }
+  return ($sum->hexdigest, $size);
 }
+sub copy {
+  my ($src, $dst) = @_;
+  my @was = lstat $src or die "cannot read $src: $!\n";
+  if (S_ISLNK($was[2])) {
+    symlink readlink($src), $dst or die "cannot create $dst: $!\n";
+    return;
+  }
+  if (S_ISDIR($was[2])) {
+    mkdir $dst, 0700 or die "cannot create $dst: $!\n";
+    opendir my $dir, $src or die "cannot read $src: $!\n";
+    copy("$src/$_", "$dst/$_") for sort grep { !/\A\.\.?\z/ } readdir $dir;
+  } elsif (S_ISREG($was[2])) {
+    sysopen my $in, $src, O_RDONLY or die "cannot read $src: $!\n";
+    sysopen my $out, $dst, O_RDWR | O_CREAT | O_EXCL, 0600 or die "cannot create $dst: $!\n";
+    # 48 is F_NOCACHE: read the copy back from the disk, not from memory.
+    if ($^O eq "darwin") { fcntl $_, 48, 1 or die "fcntl: $!\n" for $in, $out }
+    my ($sent, $size) = pump($in, $out, $src, $was[7], "copied");
+    my @now = lstat $src or die "cannot read $src: $!\n";
+    die "$src changed during the copy\n" if $size != $was[7] || $now[7] != $was[7] || $now[9] != $was[9];
+    sysseek $out, 0, 0 or die "cannot read the copy of $src: $!\n";
+    my ($back) = pump($out, undef, $src, $size, "checked");
+    die "the copy of $src does not match (SHA-256)\n" if $back ne $sent;
+    close $out or die "cannot close $dst: $!\n";
+  } else {
+    die "unexpected kind of file: $src\n";
+  }
+  chmod $was[2] & 07777, $dst or die "cannot set the mode of $dst: $!\n";
+  utime $was[8], $was[9], $dst;
+}
+eval { copy($from, $to); 1 } or do { print STDERR "    Copy stopped: $@"; exit 1 };
+PERL
+# Times a small write every 5 s while the updater runs, and leaves a mark at the first slow one.
+IFS= read -r -d '' stall_watch_perl <<'PERL' || true
+use strict; use warnings; use IO::Handle; use Time::HiRes ();
+my ($file, $limit, $mark, $parent) = @ARGV;
+while (kill 0, $parent) {
+  my $start = Time::HiRes::time();
+  if (open my $out, ">", $file) { print $out "x" x 65536; $out->flush; $out->sync; close $out }
+  if (Time::HiRes::time() - $start > $limit) { open my $out, ">", $mark; exit }
+  sleep 5;
+}
+PERL
+start_watch() {
+  perl -e "$stall_watch_perl" "$tmp/stall-watch" "$stall_limit" "$tmp/stalled" "$$" >/dev/null 2>&1 &
+  watch_pid=$!
+  # Sleep would look like a stall.
+  caffeinate -i -w "$$" >/dev/null 2>&1 &
+}
+# $1 says what state the updater leaves behind.
+no_stall() { [ ! -e "$tmp/stalled" ] || die $E_SAFETY "The disk stopped answering for more than ${stall_limit}s. $1 Nothing was deleted. Do not retry before finding out why."; }
+slow_copy() {
+  perl -e "$slow_copy_perl" "$1" "$2" "$copy_mb_s" "$stall_limit" "$tmp/stalled" ||
+    die $E_SAFETY "Copying ${1##*/} stopped. Nothing was replaced or deleted, and Tx Code is closed. Do not retry before finding out why."
+}
+same_disk() { [ ! -e "$1" ] || [ "$(df -P "$1" | awk 'NR == 2 { print $1 }')" = "$(df -P "$root" | awk 'NR == 2 { print $1 }')" ]; }
 sources() {
   local name
   for name in "${databases[@]}"; do
@@ -346,22 +443,18 @@ sources() {
 measure_backup() {
   local path
   for path in "$data1" "$data1/userdata" "$data2"; do [ ! -L "$path" ] || die $E_SAFETY "Refusing symlinked app data: $path"; done
-  clone=0
-  if can_clone; then clone=1; fi
   data_kb=$(sources | while IFS= read -r path; do size_kb "$path"; done | awk '{ s += $1 } END { print s + 0 }')
-  # Clones share blocks with the live data; the headroom covers the WAL checkpoint during verification.
-  if [ "$clone" = 1 ]; then backup_kb=524288; else backup_kb=$((data_kb + data_kb / 10 + 524288)); fi
+  # As much again as the copy: the first launch may rewrite the database.
+  backup_kb=$((data_kb * 2 + 524288))
 }
-backup_label() {
-  if [ "$clone" = 1 ]; then printf '%s of app data, APFS clone (almost no extra disk space)' "$(human_kb "$data_kb")"; else printf '%s of app data, full copy' "$(human_kb "$data_kb")"; fi
-}
+# Copying and reading back both run at copy_mb_s; SQLite's own check comes on top.
+copy_label() { printf '%s, slow full copy (%s min or more)' "$(human_kb "$1")" "$(($1 * 2 / 1024 / copy_mb_s / 60 + 1))"; }
 need_space() {
   local available
   available=$(df -Pk "$1" | awk 'NR == 2 { print $4 }')
   [[ $available =~ ^[0-9]+$ ]] || die $E_FAIL "Cannot read free space for $1."
   [ "$available" -ge "$2" ] || die $E_SPACE "Not enough free space for $3: need $(human_kb "$2"), have $(human_kb "$available"). Nothing was changed. Free some space (prune-legacy may help), then run this again."
 }
-copy() { if [ "$clone" = 1 ]; then cp -c -Rp "$1" "$2"; else cp -Rp "$1" "$2"; fi; }
 
 new_backup() {
   local id
@@ -371,62 +464,104 @@ new_backup() {
   {
     printf 'format\t%s\nkind\t%s\ncreated\t%s\n' "$backup_format" "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     printf 'app-name\t%s\napp-version\t%s\ntarget\t%s\n' "${old##*/}" "$installed_version" "$2"
-    printf 'clone\t%s\n' "$([ "$clone" = 1 ] && echo yes || echo no)"
+    printf 'clone\tno\n'
   } >"$backup/manifest"
+}
+live_databases() {
+  local name
+  for name in "${databases[@]}"; do
+    if [ -f "$data1/userdata/$name" ]; then
+      printf '%s\n' "$name"
+    elif [ -s "$data1/userdata/$name-wal" ]; then
+      # Its WAL can hold committed changes.
+      die $E_SAFETY "$name is missing but its write-ahead log is not. Nothing was replaced. Keep Tx Code closed and investigate before going on."
+    fi
+  done
+}
+# Runs SQLite's check on a copy, and stops it when the disk stalls.
+check_copy() {
+  # The checkpoint folds the copied WAL into the snapshot; Apple's SQLite keeps the emptied files.
+  sqlite3 "$1" 'PRAGMA quick_check; PRAGMA wal_checkpoint(TRUNCATE);' >"$tmp/check" 2>&1 &
+  check_pid=$!
+  while kill -0 "$check_pid" 2>/dev/null; do
+    no_stall 'Nothing was replaced and Tx Code is closed.'
+    sleep 1
+  done
+  wait "$check_pid" || true
+  check_pid=''
 }
 # Runs only while Tx Code is stopped, so each database and its WAL form a consistent pair.
 snapshot_data() {
-  local name src result
-  step 'Backing up app data'
+  local name names result
+  step 'Backing up app data (slowly on purpose)'
+  names=$(live_databases)
   mkdir "$backup/userdata" "$backup/desktop"
-  for name in "${databases[@]}"; do
-    src="$data1/userdata/$name"
-    if [ ! -f "$src" ]; then
-      # Its WAL can hold committed changes, and a rollback would delete it.
-      [ ! -s "$src-wal" ] || die $E_SAFETY "$name is missing but its write-ahead log is not. Nothing was replaced. Keep Tx Code closed and investigate before going on."
-      continue
-    fi
-    if [ "$clone" = 1 ]; then
-      cp -c "$src" "$backup/userdata/$name"
-      # -shm is a rebuildable index and is not part of the database.
-      [ ! -f "$src-wal" ] || cp -c "$src-wal" "$backup/userdata/$name-wal"
-    else
-      sqlite3 -readonly "$src" "VACUUM INTO '$(sql_string "$backup/userdata/$name")'"
-    fi
+  for name in $names; do
+    slow_copy "$data1/userdata/$name" "$backup/userdata/$name"
+    # -shm is a rebuildable index and is not part of the database.
+    [ ! -f "$data1/userdata/$name-wal" ] || slow_copy "$data1/userdata/$name-wal" "$backup/userdata/$name-wal"
+    info "$name: copy read back, SHA-256 identical."
   done
-  for name in "${userdata_entries[@]}" $(usage_caches "$data1/userdata"); do [ ! -e "$data1/userdata/$name" ] || copy "$data1/userdata/$name" "$backup/userdata/$name"; done
-  for name in "${desktop_entries[@]}"; do [ ! -e "$data2/$name" ] || copy "$data2/$name" "$backup/desktop/$name"; done
-  info 'Verifying the backup (reads every database page; large databases take a minute).'
-  for name in "${databases[@]}"; do
-    [ -f "$backup/userdata/$name" ] || continue
-    # The checkpoint folds the copied WAL into the snapshot; Apple's SQLite keeps the emptied files.
-    result=$(sqlite3 "$backup/userdata/$name" 'PRAGMA quick_check; PRAGMA wal_checkpoint(TRUNCATE);' 2>&1) || true
+  for name in "${userdata_entries[@]}" $(usage_caches "$data1/userdata"); do [ ! -e "$data1/userdata/$name" ] || slow_copy "$data1/userdata/$name" "$backup/userdata/$name"; done
+  for name in "${desktop_entries[@]}"; do [ ! -e "$data2/$name" ] || slow_copy "$data2/$name" "$backup/desktop/$name"; done
+  ! is_running || die $E_RUNNING 'Tx Code was opened during the backup. Quit it and run this again; nothing was replaced.'
+  info 'Checking the backup with SQLite (reads every page; a large database can stay silent for 25 minutes).'
+  for name in $names; do
+    check_copy "$backup/userdata/$name"
+    result=$(cat "$tmp/check")
     [[ $result == $'ok\n0|'* ]] && [ ! -s "$backup/userdata/$name-wal" ] ||
       die $E_SAFETY "The backup of $name failed SQLite's integrity check (${result%%$'\n'*}). Nothing was installed and your app is unchanged. The live database may be damaged: keep Tx Code closed and investigate before updating."
     rm -f "$backup/userdata/$name-wal" "$backup/userdata/$name-shm"
   done
+  no_stall 'Nothing was replaced and Tx Code is closed.'
   date -u +%Y-%m-%dT%H:%M:%SZ >"$backup/complete"
   info "Backup ${backup##*/} verified."
 }
-restore_data() {
-  local from=$1 name saved_caches
-  saved_caches=$(usage_caches "$from/userdata")
-  # Backups made before the caches were kept have none; the live ones then stay.
-  if [ -n "$saved_caches" ]; then
-    for name in $(usage_caches "$data1/userdata"); do rm -f "$data1/userdata/$name"; done
-  fi
-  for name in "${databases[@]}"; do
-    rm -f "$data1/userdata/$name" "$data1/userdata/$name-wal" "$data1/userdata/$name-shm" "$data1/userdata/$name-journal"
-  done
-  mkdir -p "$data1/userdata" "$data2"
-  for name in "${databases[@]}" "${userdata_entries[@]}" $saved_caches; do
-    rm -rf "${data1:?}/userdata/$name"
-    [ ! -e "$from/userdata/$name" ] || copy "$from/userdata/$name" "$data1/userdata/$name"
+
+# A rollback copies the chosen backup first, then only renames: current data moves into its own
+# backup and the checked copy takes its place. No database is deleted or copied twice.
+stage_restore() {
+  local from=$1 name
+  mkdir -p "$backup/userdata" "$backup/desktop" "$backup/restoring/userdata" "$backup/restoring/desktop"
+  for name in "${databases[@]}" "${userdata_entries[@]}" $(usage_caches "$from/userdata"); do
+    [ ! -e "$from/userdata/$name" ] || slow_copy "$from/userdata/$name" "$backup/restoring/userdata/$name"
   done
   for name in "${desktop_entries[@]}"; do
-    rm -rf "${data2:?}/$name"
-    [ ! -e "$from/desktop/$name" ] || copy "$from/desktop/$name" "$data2/$name"
+    [ ! -e "$from/desktop/$name" ] || slow_copy "$from/desktop/$name" "$backup/restoring/desktop/$name"
   done
+  # Copied, not moved: a backup without usage history leaves the current one in place.
+  for name in $(usage_caches "$data1/userdata"); do slow_copy "$data1/userdata/$name" "$backup/userdata/$name"; done
+}
+move_new() { if { [ -e "$1" ] || [ -L "$1" ]; } && [ ! -e "$2" ] && [ ! -L "$2" ]; then mv "$1" "$2"; fi; }
+# Also finishes an interrupted run: whatever backup $1 does not hold yet is still in place.
+set_aside() {
+  local into="$root/$1" source=$2 name names result
+  names=$(live_databases)
+  for name in $names; do
+    result=$(sqlite3 "$data1/userdata/$name" 'PRAGMA schema_version; PRAGMA wal_checkpoint(TRUNCATE);' 2>&1) || true
+    [[ $result == *$'\n0|'* ]] && [ ! -s "$data1/userdata/$name-wal" ] ||
+      die $E_SAFETY "The write-ahead log of $name could not be folded in (${result%%$'\n'*}). The current data is still in place. Keep Tx Code closed and investigate."
+  done
+  printf '%s\t%s\n' "$1" "$source" >"$root/.rollback-in-progress"
+  for name in $names; do
+    move_new "$data1/userdata/$name" "$into/userdata/$name"
+    # Only the emptied log and the rebuildable index are left. If the backup already held this name, keep both.
+    [ -e "$data1/userdata/$name" ] || rm -f "$data1/userdata/$name-wal" "$data1/userdata/$name-shm" "$data1/userdata/$name-journal"
+  done
+  for name in "${userdata_entries[@]}"; do move_new "$data1/userdata/$name" "$into/userdata/$name"; done
+  for name in "${desktop_entries[@]}"; do move_new "$data2/$name" "$into/desktop/$name"; done
+  date -u +%Y-%m-%dT%H:%M:%SZ >"$into/complete"
+}
+restore_data() {
+  local from="$backup/restoring" name path
+  mkdir -p "$data1/userdata" "$data2"
+  if [ -n "$(usage_caches "$from/userdata")" ]; then
+    for name in $(usage_caches "$data1/userdata"); do rm -f "$data1/userdata/$name"; done
+  fi
+  for path in "$from/userdata"/*; do move_new "$path" "$data1/userdata/${path##*/}"; done
+  for path in "$from/desktop"/*; do move_new "$path" "$data2/${path##*/}"; done
+  # Fails, and stops the rollback, if something was in the way.
+  rmdir "$from/userdata" "$from/desktop" "$from"
 }
 # Restored data is older than the worktrees on disk, so the older app must not clean them up.
 rollback_settings() {
@@ -542,10 +677,17 @@ recover_leftovers() {
     info "Removed leftover staging copy ${leftover##*/}"
   done
   recover_aside
+  if [ -f "$root/.rollback-in-progress" ]; then
+    IFS=$'\t' read -r quarantine source <"$root/.rollback-in-progress"
+    if is_id "$quarantine" && is_v3 "$quarantine" && [ ! -f "$root/$quarantine/complete" ]; then
+      ensure_stopped
+      set_aside "$quarantine" "$source"
+      info "Finished setting the previous state aside as backup $quarantine."
+    fi
+  fi
   while IFS= read -r leftover; do
     if is_v3 "$leftover" && [ ! -f "$root/$leftover/complete" ]; then
-      remove_backup "$leftover"
-      info "Removed incomplete backup $leftover from an earlier run."
+      if remove_backup "$leftover"; then info "Removed incomplete backup $leftover from an earlier run."; fi
     fi
   done < <(backup_ids)
 }
@@ -649,7 +791,7 @@ run_update() {
   row Installed "${installed_version:-not installed}"
   row Available "$release_version${release_date:+ (released $release_date)}"
   row Download "$(human_kb $((dmg_size / 1024)))"
-  row Backup "$(backup_label)"
+  row Backup "$(copy_label "$data_kb")"
   legacy_note
   if [ "$dry_run" = 1 ]; then
     success 'Dry run: would download, verify, quit Tx Code, back up, install and reopen. Nothing was changed.'
@@ -661,6 +803,7 @@ run_update() {
   need_space "$root" $((backup_kb + app_kb)) 'the backup and the new app'
   need_space "$apps" $((app_kb + 65536)) 'the new app'
   ensure_stopped
+  start_watch
   new_backup update "$release_version"
   snapshot_data
   step "Installing $release_version"
@@ -673,8 +816,10 @@ run_update() {
     app_move "$tmp/staged.app" "$stage"
   fi
   identity "$stage" "$release_version" || die $E_SAFETY 'The copied app failed its identity check. Nothing was replaced.'
+  no_stall 'Nothing was replaced and Tx Code is closed.'
   swap_in "$destination"
   prune ''
+  no_stall "$release_version is installed but was not opened; backup ${backup##*/} is complete."
   step 'Opening Tx Code'
   open "$destination" || die $E_FAIL "Installed $release_version, but macOS could not open it. Open $destination yourself; backup ${backup##*/} is kept."
   success "Updated ${installed_version:-Tx Code} -> $release_version. Backup: ${backup##*/}"
@@ -706,7 +851,7 @@ run_status() {
 }
 
 run_rollback() {
-  local ids count choice source_dir target_name target_version has_app=0 index=0 id app_kb pending line
+  local ids count choice source_dir target_name target_version has_app=0 index=0 id restore_kb pending line path
   if [ "$mutating" = 1 ]; then
     take_lock
     recover_leftovers
@@ -736,20 +881,24 @@ run_rollback() {
   elif [ -z "$target_version" ] || [ "$installed_version" != "$target_version" ]; then
     die $E_SAFETY "Backup $rollback_id holds data for app ${target_version:-none} but no app copy, and ${installed_version:-no app} is installed. Install that version first, then roll back."
   fi
-  measure_backup
+  for path in "$data1" "$data1/userdata" "$data2"; do
+    [ ! -L "$path" ] || die $E_SAFETY "Refusing symlinked app data: $path"
+    same_disk "$path" || die $E_SAFETY "$path and the backups are on different disks, so a rollback cannot just rename them. Nothing was changed."
+  done
+  restore_kb=$(size_kb "$source_dir")
   rollback_settings "$source_dir/userdata/settings.json" "$tmp/settings.json"
   pending=$(pending_work "$source_dir")
   printf '%sTx Code rollback%s\n' "$c_bold" "$c_off"
   row Restore "backup $rollback_id: $([ "$has_app" = 1 ] && echo "app $target_version and its data" || echo 'data only')"
-  row Current "${installed_version:-not installed}; backed up first so you can undo"
-  row Backup "$(backup_label)"
+  row Current "${installed_version:-not installed}; set aside first, as a backup, so you can undo"
+  row Copy "$(copy_label "$restore_kb")"
   row Cleanup 'automatic worktree cleanup will be turned off in the restored settings'
   if [ -n "$pending" ]; then
     row Pending 'this backup has work that runs again when Tx Code opens:'
     while IFS= read -r line; do info "$line"; done <<<"$pending"
   fi
   if [ "$dry_run" = 1 ]; then
-    success 'Dry run: would quit Tx Code, back up the current state and restore that backup. Nothing was changed.'
+    success 'Dry run: would quit Tx Code, copy that backup, set the current state aside and restore. Nothing was changed.'
     exit 0
   fi
   ask "Roll back to $target_version from $rollback_id?" n || die $E_CANCEL 'Cancelled. Nothing was changed.'
@@ -760,24 +909,25 @@ run_rollback() {
     IFS= read -r line || line=''
     [[ $line =~ ^[yY]([eE][sS])?$ ]] || die $E_CANCEL 'Cancelled. Nothing was changed.'
   fi
-  app_kb=0
-  if [ "$has_app" = 1 ]; then app_kb=$(size_kb "$source_dir/app"); fi
-  need_space "$root" $((backup_kb + app_kb)) 'the safety backup'
+  need_space "$root" $((restore_kb + restore_kb / 10 + 524288)) 'the restored copy'
   ensure_stopped
+  start_watch
   new_backup rollback "$rollback_id"
-  snapshot_data
-  printf '%s\t%s\n' "${backup##*/}" "$rollback_id" >"$root/.rollback-in-progress"
-  step "Restoring data from $rollback_id"
-  restore_data "$source_dir"
+  step "Copying backup $rollback_id (slowly on purpose)"
+  stage_restore "$source_dir"
+  if [ "$has_app" = 1 ]; then
+    stage="$apps/.txcode-update.${tmp##*/}.app"
+    as_needed cp -Rp "$source_dir/app/$target_name" "$stage"
+    identity "$stage" "$target_version" || die $E_SAFETY 'The restored app copy failed its identity check. Nothing was replaced.'
+  fi
+  ! is_running || die $E_RUNNING 'Tx Code was opened during the copy. Quit it and run this again; nothing was replaced.'
+  no_stall 'Nothing was replaced and Tx Code is closed.'
+  step "Restoring $rollback_id"
+  set_aside "${backup##*/}" "$rollback_id"
+  restore_data
   cp "$tmp/settings.json" "$data1/userdata/.settings.json.rollback"
   mv "$data1/userdata/.settings.json.rollback" "$data1/userdata/settings.json"
-  if [ "$has_app" = 1 ]; then
-    step "Restoring app $target_version"
-    stage="$apps/.txcode-update.${tmp##*/}.app"
-    as_needed cp -c -Rp "$source_dir/app/$target_name" "$stage"
-    identity "$stage" "$target_version" || die $E_SAFETY 'The restored app copy failed its identity check.'
-    swap_in "$apps/$target_name"
-  fi
+  if [ "$has_app" = 1 ]; then swap_in "$apps/$target_name"; fi
   rm -f "$root/.rollback-in-progress"
   prune "$rollback_id"
   success "Rolled back to $target_version. The previous state is backup ${backup##*/}; roll back to it to undo."
@@ -800,8 +950,8 @@ run_prune_legacy() {
   printf '%sBackups from older versions of this updater (rollback cannot use them):%s\n' "$c_bold" "$c_off"
   while IFS= read -r id; do
     kb=$(size_kb "$root/$id")
-    total=$((total + kb))
     label=$(human_kb "$kb")
+    if [ "$kb" -lt "$big_kb" ]; then total=$((total + kb)); else label="$label, kept (too big to delete at once)"; fi
     [ -f "$root/$id/complete" ] || label="$label, incomplete"
     printf '  %s  %s\n' "$id" "$label"
   done <<<"$ids"
@@ -810,7 +960,7 @@ run_prune_legacy() {
     exit 0
   fi
   ask "Delete them and free $(human_kb "$total")?" n || die $E_CANCEL 'Cancelled. Nothing was deleted.'
-  while IFS= read -r id; do remove_backup "$id"; done <<<"$ids"
+  while IFS= read -r id; do remove_backup "$id" || true; done <<<"$ids"
   success "Deleted. Freed $(human_kb "$total")."
 }
 

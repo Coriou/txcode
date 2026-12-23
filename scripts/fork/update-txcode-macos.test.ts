@@ -364,7 +364,7 @@ async function fixture(
   };
 }
 
-it("clones allowlisted state, verifies it, swaps the app and reopens it", async () => {
+it("copies allowlisted state, verifies it, swaps the app and reopens it", async () => {
   await using fx = await fixture({ installed: "Tx Code.app", state: true });
   const result = await fx.run(["--yes"]);
   fx.closeDatabases();
@@ -392,7 +392,8 @@ it("clones allowlisted state, verifies it, swaps the app and reopens it", async 
   expect(await fx.ls(NodePath.join(backup, "desktop"))).toEqual(["IndexedDB", "Local Storage"]);
   // Rows still in the live WAL at backup time are part of the verified snapshot.
   expect(countRows(NodePath.join(backup, "userdata/statev2.sqlite"))).toBe(4000);
-  expect(await fx.read(NodePath.join(backup, "manifest"))).toContain("clone\tyes");
+  expect(await fx.read(NodePath.join(backup, "manifest"))).toContain("clone\tno");
+  expect(result.output).toContain("statev2.sqlite: copy read back, SHA-256 identical");
   expect(await fx.calls()).toMatch(/^open .*Tx Code\.app$/m);
   expect(await fx.calls()).not.toContain("osascript");
   expect(await fx.calls()).not.toContain("VACUUM");
@@ -401,15 +402,16 @@ it("clones allowlisted state, verifies it, swaps the app and reopens it", async 
   ).toBe("current dependency");
 });
 
-it("falls back to full copies and VACUUM INTO when cloning is unavailable", async () => {
+it("stops at a slow disk step and leaves the app, the data and the partial copy in place", async () => {
   await using fx = await fixture({ installed: "Tx Code.app", state: true });
-  const result = await fx.run(["--yes"], { env: { TXCODE_UPDATE_CLONE: "0" } });
+  const result = await fx.run(["--yes"], { env: { TXCODE_UPDATE_STALL: "0" } });
   fx.closeDatabases();
-  expect(result.code, result.output).toBe(0);
+  expect(result.code, result.output).toBe(6);
+  expect(result.output).toContain("Copy stopped: the disk ");
+  expect(await fx.read(NodePath.join(fx.apps, "Tx Code.app/Contents/marker"))).toBe("current app");
+  expect(countRows(NodePath.join(fx.userdata, "statev2.sqlite"))).toBe(4000);
   const [id] = await fx.backupIds();
-  expect(await fx.read(NodePath.join(fx.backups, id!, "manifest"))).toContain("clone\tno");
-  expect(await fx.calls()).toMatch(/^sqlite3 -readonly .*statev2\.sqlite VACUUM INTO /m);
-  expect(countRows(NodePath.join(fx.backups, id!, "userdata/statev2.sqlite"))).toBe(4000);
+  expect(await fx.ls(NodePath.join(fx.backups, id!))).not.toContain("complete");
 });
 
 it("summarises the update and asks once, defaulting to yes", async () => {
@@ -419,7 +421,7 @@ it("summarises the update and asks once, defaulting to yes", async () => {
   expect(result.code, result.output).toBe(0);
   expect(result.output).toContain(`Installed  ${older}`);
   expect(result.output).toContain(`Available  ${latest} (released 2026-10-30)`);
-  expect(result.output).toMatch(/Backup +\d+ MB of app data, APFS clone/);
+  expect(result.output).toMatch(/Backup +\d+ MB, slow full copy \(1 min or more\)/);
   expect(result.output.match(/\[Y\/n\]/g)).toHaveLength(1);
 });
 
@@ -611,7 +613,54 @@ it("keeps the newest three complete backups and never touches legacy or symlinke
   expect(result.output).toContain("1 backup(s) from an older updater");
 });
 
-it("rolls back app and data, backs up the current state first, keeps its source, and can be undone", async () => {
+it("never deletes a big backup, complete or not", async () => {
+  await using fx = await fixture({ installed: "Tx Code.app" });
+  const old = ["20261001T000000Z", "20261002T000000Z", "20261003T000000Z"];
+  for (const id of old) await fx.makeBackup(id);
+  await fx.makeBackup("20261004T000000Z", { complete: false });
+  await fx.makeLegacyBackup("20260901T000000Z");
+  const env = { TXCODE_UPDATE_BIG_KB: "1" };
+  const result = await fx.run(["--yes"], { env });
+  expect(result.code, result.output).toBe(0);
+  expect(result.output).toContain("Kept backup 20261001T000000Z");
+  expect(result.output).toContain("Kept backup 20261004T000000Z");
+  const legacy = await fx.run(["prune-legacy", "--yes"], { env });
+  expect(legacy.code, legacy.output).toBe(0);
+  expect(await fx.backupIds()).toHaveLength(6);
+});
+
+it("finishes setting the current data aside after an interrupted rollback", async () => {
+  await using fx = await fixture({
+    installed: "Tx Code.app",
+    installedVersion: latest,
+    state: true,
+  });
+  fx.closeDatabases();
+  const source = "20261001T000000Z";
+  const interrupted = "20261002T000000Z";
+  await fx.makeBackup(source);
+  // Stopped after the database moved, before the settings did.
+  const dir = await fx.makeBackup(interrupted, { complete: false, withApp: false });
+  await NodeFSP.rm(NodePath.join(dir, "userdata/settings.json"));
+  await NodeFSP.rename(
+    NodePath.join(fx.userdata, "statev2.sqlite"),
+    NodePath.join(dir, "userdata/statev2.sqlite"),
+  );
+  await NodeFSP.writeFile(
+    NodePath.join(fx.backups, ".rollback-in-progress"),
+    `${interrupted}\t${source}\n`,
+  );
+  const refused = await fx.run(["--yes"]);
+  expect(refused.code, refused.output).toBe(6);
+  const result = await fx.run(["rollback", source, "--yes"]);
+  expect(result.code, result.output).toBe(0);
+  expect(countRows(NodePath.join(dir, "userdata/statev2.sqlite"))).toBe(4000);
+  expect(await fx.read(NodePath.join(dir, "userdata/settings.json"))).toContain("current");
+  expect(await fx.ls(dir)).toContain("complete");
+  expect(countRows(NodePath.join(fx.userdata, "statev2.sqlite"))).toBe(3);
+});
+
+it("rolls back app and data, sets the current state aside, keeps its source, and can be undone", async () => {
   await using fx = await fixture({
     installed: "Tx Code.app",
     installedVersion: latest,
@@ -679,6 +728,7 @@ it("rolls back app and data, backs up the current state first, keeps its source,
   expect(ids).toContain(source);
   expect(await fx.exists(NodePath.join(fx.backups, source, "app/Tx Code.app"))).toBe(true);
   const quarantine = ids[0]!;
+  expect(await fx.ls(NodePath.join(fx.backups, quarantine))).not.toContain("restoring");
   expect(await usageCaches(fx.userdata)).toEqual(["usage-scan-cache-v18.json"]);
   expect(await fx.read(NodePath.join(fx.userdata, "usage-scan-cache-v18.json"))).toBe("old usage");
   expect(await usageCaches(NodePath.join(fx.backups, quarantine, "userdata"))).toEqual(

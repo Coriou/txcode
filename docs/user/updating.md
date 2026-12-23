@@ -25,12 +25,16 @@ because quitting the app would stop it.
 
 Each backup holds the databases, settings, secrets, keybindings, attachments,
 the desktop app's local storage, and the previous app. Worktrees, logs, caches
-and browser artifacts are never copied or changed. Backups are APFS clones, so
-they take almost no extra space until your data changes. The newest three are
-kept; an incomplete backup from an interrupted run is removed on the next run.
+and browser artifacts are never copied or changed. Backups are
+full copies made slowly on purpose, then read back and compared, so a large
+database takes a while: the size and the shortest time are shown before you
+confirm. You need free space for about twice your app data. If the disk stops
+answering, the updater stops before replacing anything. The newest three backups
+are kept, and an incomplete one is removed on the next run, but the updater never
+deletes a backup of 2 GB or more. Remove those yourself when you no longer need them.
 
-`rollback` restores an earlier backup's app and data. It backs up the current
-state first, so you can undo a rollback by rolling back to that new backup.
+`rollback` restores an earlier backup's app and data. It keeps the current
+state as a new backup, so you can undo a rollback by rolling back to that new backup.
 The restored settings turn automatic worktree cleanup off, including project
 overrides, until you re-enable it. If the backup has enabled schedules or
 pending work, rollback lists them and asks you to confirm separately; `--yes`
@@ -40,7 +44,7 @@ work first. Worktree files keep their current contents, and conversations newer
 than the backup are only in the safety backup.
 
 Backups made by older versions of the updater cannot be restored by it. Run
-`prune-legacy` to see their sizes and delete them.
+`prune-legacy` to see their sizes and delete those under 2 GB.
 
 Do not use `t3 update`, `t3 service install`, or an upstream npm command to update
 this fork. An unchanged upstream client may still display its own npm commands;
