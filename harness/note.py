@@ -1,5 +1,6 @@
 """Stops the unmodified scripts for real, with the published applications and invented data, then follows the written blocks."""
 from pathlib import Path
+import faulthandler
 source = (Path(__file__).resolve().parent / "drive.py").read_text()
 # Only the tools of the earlier rehearsal, not its story.
 exec(compile(source.split("\nwork.mkdir(parents=True)\n")[0], "drive.py", "exec"))
@@ -74,8 +75,9 @@ def paste(n):
         if re.search(rb"STATUS:\d+:", seen):
             break
     os.kill(pid, signal.SIGKILL)
-    os.waitpid(pid, 0)
+    # Closed first: on macOS a dying shell waits for its unread screen output.
     os.close(fd)
+    os.waitpid(pid, 0)
     text = seen.decode(errors="replace")
     # What was typed is echoed: keep only what the block itself printed.
     lines = [l.strip() for l in text.splitlines()]
@@ -195,6 +197,7 @@ def until_over(name):
 
 def section(name):
     say("==", name)
+    faulthandler.dump_traceback_later(900, exit=True)
 
 
 work.mkdir(parents=True)

@@ -325,7 +325,7 @@ go() {
     B) says "- $app"; says "+ $old  $root/5954.app"; refuses 4 '5954 is not in Applications'
        use 3 || fail 'block 3'; says 'BACK: 5954 is in Applications'; [ ! -e "$root/5954.app" ] || fail 'still parked'
        refuses 3 'Applications already has' ;;
-    C) says "+ $new  $app"; case $at in swapped) refuses 3 'Applications already has' ;; *) refuses 3 'does not call for block 3' ;; esac; refuses 4 '5954 is not in Applications'
+    C) says "+ $new  $app"; case $at in swapped) refuses 3 'Applications already has'; refuses 4 '5954 is not in Applications' ;; *) refuses 3 'does not call for block 3'; refuses 4 'does not call for block 4' ;; esac
        pass "$back" --dry-run; pass "$back"; restored; cmp "$db" "$root/5954/data/statev2.sqlite"
        echo "PASS $shell, update stopped at « $at »: $action, 5954 again"; return ;;
   esac
