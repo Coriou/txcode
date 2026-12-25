@@ -39,7 +39,7 @@ data, profile = home / ".txcode", support / "txcode-v2"
 user = data / "userdata"
 decoys = {".t3": home / ".t3", "t3code-v2": support / "t3code-v2", "T3 Code (Alpha)": support / "T3 Code (Alpha)"}
 ALERTS = dict(notifyOnTurnCompleted=False, notifyOnFailure=True, notifyOnApprovalRequested=True,
-              notifyOnUserInputRequested=False, notificationFocusRule="unfocused")
+              notifyOnUserInputRequested=False, notificationFocusRule="unfocused", notificationForegroundKinds=None)
 CONNECTION = dict(environmentId="sample-environment", label="Sample machine")
 CATALOG = dict(
     schemaVersion=1,
