@@ -50,12 +50,17 @@ jobs:
     steps:
       - &source
         name: Fetch the source without credentials
+        timeout-minutes: 10
         run: |
+          # A stalled download once held a Mac for half an hour: give up after 30 s of silence, then try again.
+          git config --global http.lowSpeedLimit 1000
+          git config --global http.lowSpeedTime 30
+          again() { "$@" || "$@" || "$@"; }
           git init -q .
           git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
           git sparse-checkout set --no-cone '/*' '!/.repos/' '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
-          git fetch -q --no-tags --filter=blob:none --depth=1 origin "$GITHUB_SHA"
-          git checkout -q --detach FETCH_HEAD
+          again git fetch -q --no-tags --filter=blob:none --depth=1 origin "$GITHUB_SHA"
+          again git checkout -q --detach FETCH_HEAD
           cat tx/upstream >> "$GITHUB_ENV"
           cp -R tx "$RUNNER_TEMP/tx"
       - name: Take upstream's own commit
