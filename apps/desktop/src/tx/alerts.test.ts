@@ -11,8 +11,8 @@ import { GET_ALERTS_CHANNEL, SET_ALERTS_CHANNEL } from "./alertsChannels.ts";
 
 const start = Effect.fnUntraced(function* (stateDir: string) {
   const path = yield* Path.Path;
-  const invoke = new Map<string, (raw: unknown) => Effect.Effect<unknown, unknown>>();
-  const sync = new Map<string, () => Effect.Effect<unknown, unknown>>();
+  const invoke = new Map<string, (raw: unknown) => Effect.Effect<unknown>>();
+  const sync = new Map<string, () => Effect.Effect<unknown>>();
   const context = yield* Effect.context<never>();
   yield* installAlerts().pipe(
     Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
@@ -25,13 +25,13 @@ const start = Effect.fnUntraced(function* (stateDir: string) {
         handle: ({ channel, handler }) =>
           Effect.contextWith((services) =>
             Effect.sync(() => {
-              invoke.set(channel, (raw) => handler(raw).pipe(Effect.provideContext(services)));
+              invoke.set(channel, (raw) => handler(raw).pipe(Effect.provideContext(services), Effect.orDie));
             }),
           ),
         handleSync: ({ channel, handler }) =>
           Effect.contextWith((services) =>
             Effect.sync(() => {
-              sync.set(channel, () => handler().pipe(Effect.provideContext(services)));
+              sync.set(channel, () => handler().pipe(Effect.provideContext(services), Effect.orDie));
             }),
           ),
       }),

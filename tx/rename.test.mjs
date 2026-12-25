@@ -1,25 +1,25 @@
 // node --test tx/rename.test.mjs : the script must stop on every kind of surprise and write nothing.
-import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { after, before, test } from "node:test";
+import * as NodeAssert from "node:assert/strict";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeTest from "node:test";
 
-const repo = join(import.meta.dirname, "..");
-const copy = mkdtempSync(join(tmpdir(), "tx-rename-"));
-const git = (...args) => execFileSync("git", ["-C", copy, ...args], { encoding: "utf8" });
+const repo = NodePath.join(import.meta.dirname, "..");
+const copy = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "tx-rename-"));
+const git = (...args) => NodeChildProcess.execFileSync("git", ["-C", copy, ...args], { encoding: "utf8" });
 const rename = () =>
-  spawnSync(process.execPath, [join(repo, "tx/rename.mjs"), copy], { encoding: "utf8" });
+  NodeChildProcess.spawnSync(process.execPath, [NodePath.join(repo, "tx/rename.mjs"), copy], { encoding: "utf8" });
 const edit = (file, change) => {
-  const path = join(copy, file);
-  const text = readFileSync(path, "utf8");
-  assert.notEqual(change(text), text);
-  writeFileSync(path, change(text));
+  const path = NodePath.join(copy, file);
+  const text = NodeFS.readFileSync(path, "utf8");
+  NodeAssert.notEqual(change(text), text);
+  NodeFS.writeFileSync(path, change(text));
 };
 
-before(() => {
-  const archive = execFileSync(
+NodeTest.before(() => {
+  const archive = NodeChildProcess.execFileSync(
     "git",
     [
       "-C",
@@ -35,12 +35,12 @@ before(() => {
     ],
     { maxBuffer: 1 << 30 },
   );
-  execFileSync("tar", ["xf", "-", "-C", copy], { input: archive });
+  NodeChildProcess.execFileSync("tar", ["xf", "-", "-C", copy], { input: archive });
   git("init", "-q");
   git("add", "-A", ".");
   git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "t");
 });
-after(() => rmSync(copy, { recursive: true, force: true }));
+NodeTest.after(() => NodeFS.rmSync(copy, { recursive: true, force: true }));
 
 const surprises = {
   "a changed text": ["apps/server/src/os-jank.ts", (text) => text.replace('".t3"', '".t4"')],
@@ -59,19 +59,19 @@ const surprises = {
   ],
 };
 for (const [title, [file, change]] of Object.entries(surprises)) {
-  test(`stops on ${title}`, () => {
+  NodeTest.test(`stops on ${title}`, () => {
     edit(file, change);
     const before = git("diff");
     const { status, stderr } = rename();
-    assert.equal(status, 1);
-    assert.ok(stderr.includes(file), stderr);
-    assert.equal(git("diff"), before);
+    NodeAssert.equal(status, 1);
+    NodeAssert.ok(stderr.includes(file), stderr);
+    NodeAssert.equal(git("diff"), before);
     git("checkout", "-q", "--", ".");
   });
 }
 
-test("renames an untouched copy", () => {
+NodeTest.test("renames an untouched copy", () => {
   const { status, stderr } = rename();
-  assert.equal(status, 0, stderr);
-  assert.match(readFileSync(join(copy, "apps/server/src/os-jank.ts"), "utf8"), /"\.txcode"/);
+  NodeAssert.equal(status, 0, stderr);
+  NodeAssert.match(NodeFS.readFileSync(NodePath.join(copy, "apps/server/src/os-jank.ts"), "utf8"), /"\.txcode"/);
 });

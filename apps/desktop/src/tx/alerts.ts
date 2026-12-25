@@ -4,6 +4,7 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
@@ -21,6 +22,7 @@ const OLD_KEYS = [
 ] as const;
 
 type Choices = Readonly<Record<string, unknown>>;
+const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const isChoices = (value: unknown): value is Choices =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -39,7 +41,7 @@ export const installAlerts = Effect.fn("desktop.tx.installAlerts")(function* () 
 
   const read = (file: string) =>
     fileSystem.readFileString(file).pipe(
-      Effect.flatMap((raw) => Effect.try(() => JSON.parse(raw) as unknown)),
+      Effect.flatMap(decodeJson),
       Effect.map((value) => (isChoices(value) ? value : null)),
       Effect.orElseSucceed(() => null),
     );
