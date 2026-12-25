@@ -297,6 +297,7 @@ start(new)
 picture("opened")
 attempt("the threads are listed", lambda: (len(shown := page("[...document.querySelectorAll('li[data-thread-item]')].map((r) => r.innerText)")) == len(old_threads)
                                            and not json.loads((user / "server-runtime.json").read_text())["serverVersion"] == OLD, shown))
+attempt("the sidebar logo says Tx", lambda: (page("!!document.querySelector('svg[aria-label=\"Tx\"]')"), ""))
 attempt("an old Oh My Pi thread opens with its text", lambda: (page("[...document.querySelectorAll('li[data-thread-item]')].find((r) => r.innerText.includes('Release launch check')).querySelector('a,button,[role=button]').click()") or
                                                  wait(lambda: page("document.body.innerText.includes('The release opens and shows this thread.')"), 40), ""))
 attempt("local storage is kept", lambda: ((value := page("localStorage.getItem('t3code:tx-check')")) == "kept", value))
