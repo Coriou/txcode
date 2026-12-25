@@ -209,6 +209,13 @@ def threads():
 def sample(database):
     database.parent.mkdir(parents=True)
     shutil.copyfile(repo / "scripts/fixtures/desktop-launch/statev2.sqlite", database)
+    # One thread belongs to 5954's own Oh My Pi, which upstream does not know.
+    omp, thread = json.dumps(dict(instanceId="omp", model="sample/sample-model")), ("launch-check-thread",)
+    with sqlite3.connect(database) as db:
+        db.execute("""UPDATE orchestration_v2_projection_threads SET provider_instance_id='omp', default_provider='omp',
+            payload_json=json_set(payload_json, '$.providerInstanceId', 'omp', '$.modelSelection', json(?)) WHERE thread_id=?""", (omp, *thread))
+        db.execute("UPDATE projection_threads SET model_selection_json=? WHERE thread_id=?", (omp, *thread))
+    db.close()
 
 
 def forget():
@@ -281,6 +288,7 @@ assert {key: saved.get(key) for key in ALERTS} == ALERTS, saved
 assert "encryptedCatalog" in (user / "connection-catalog.json").read_text()
 assert items(path) == names["old"], items(path)
 schema, old_threads, old_texts = threads()
+assert "omp" in json.dumps(old_threads["launch-check-thread"]), old_threads
 still = {name: files(folder) for name, folder in decoys.items()}
 say("schema", schema, "threads", len(old_threads), "messages", len(old_texts), "decoy files", {k: len(v) for k, v in still.items()})
 
@@ -289,7 +297,7 @@ start(new)
 picture("opened")
 attempt("the threads are listed", lambda: (len(shown := page("[...document.querySelectorAll('li[data-thread-item]')].map((r) => r.innerText)")) == len(old_threads)
                                            and not json.loads((user / "server-runtime.json").read_text())["serverVersion"] == OLD, shown))
-attempt("a thread opens with its text", lambda: (page("[...document.querySelectorAll('li[data-thread-item]')].find((r) => r.innerText.includes('Release launch check')).querySelector('a,button,[role=button]').click()") or
+attempt("an old Oh My Pi thread opens with its text", lambda: (page("[...document.querySelectorAll('li[data-thread-item]')].find((r) => r.innerText.includes('Release launch check')).querySelector('a,button,[role=button]').click()") or
                                                  wait(lambda: page("document.body.innerText.includes('The release opens and shows this thread.')"), 40), ""))
 attempt("local storage is kept", lambda: ((value := page("localStorage.getItem('t3code:tx-check')")) == "kept", value))
 attempt("the alert choices are kept", lambda: ((value := page("window.txAlerts.get()")) == ALERTS, value))
