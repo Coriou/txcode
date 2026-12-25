@@ -1,7 +1,7 @@
 // Sends the same socket requests as the app's own window. argv: origin; stdin: {token, calls: [{tag, payload}]}
-import { readFileSync } from "node:fs";
+import * as NodeFS from "node:fs";
 const origin = process.argv[2];
-const { token, calls } = JSON.parse(readFileSync(0, "utf8"));
+const { token, calls } = JSON.parse(NodeFS.readFileSync(0, "utf8"));
 const answer = await fetch(`${origin}/api/auth/websocket-ticket`, {
   method: "POST",
   headers: { authorization: `Bearer ${token}` },

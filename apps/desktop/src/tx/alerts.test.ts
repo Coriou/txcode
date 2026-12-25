@@ -25,13 +25,17 @@ const start = Effect.fnUntraced(function* (stateDir: string) {
         handle: ({ channel, handler }) =>
           Effect.contextWith((services) =>
             Effect.sync(() => {
-              invoke.set(channel, (raw) => handler(raw).pipe(Effect.provideContext(services), Effect.orDie));
+              invoke.set(channel, (raw) =>
+                handler(raw).pipe(Effect.provideContext(services), Effect.orDie),
+              );
             }),
           ),
         handleSync: ({ channel, handler }) =>
           Effect.contextWith((services) =>
             Effect.sync(() => {
-              sync.set(channel, () => handler().pipe(Effect.provideContext(services), Effect.orDie));
+              sync.set(channel, () =>
+                handler().pipe(Effect.provideContext(services), Effect.orDie),
+              );
             }),
           ),
       }),

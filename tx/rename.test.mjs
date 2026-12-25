@@ -8,9 +8,12 @@ import * as NodeTest from "node:test";
 
 const repo = NodePath.join(import.meta.dirname, "..");
 const copy = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "tx-rename-"));
-const git = (...args) => NodeChildProcess.execFileSync("git", ["-C", copy, ...args], { encoding: "utf8" });
+const git = (...args) =>
+  NodeChildProcess.execFileSync("git", ["-C", copy, ...args], { encoding: "utf8" });
 const rename = () =>
-  NodeChildProcess.spawnSync(process.execPath, [NodePath.join(repo, "tx/rename.mjs"), copy], { encoding: "utf8" });
+  NodeChildProcess.spawnSync(process.execPath, [NodePath.join(repo, "tx/rename.mjs"), copy], {
+    encoding: "utf8",
+  });
 const edit = (file, change) => {
   const path = NodePath.join(copy, file);
   const text = NodeFS.readFileSync(path, "utf8");
@@ -73,5 +76,8 @@ for (const [title, [file, change]] of Object.entries(surprises)) {
 NodeTest.test("renames an untouched copy", () => {
   const { status, stderr } = rename();
   NodeAssert.equal(status, 0, stderr);
-  NodeAssert.match(NodeFS.readFileSync(NodePath.join(copy, "apps/server/src/os-jank.ts"), "utf8"), /"\.txcode"/);
+  NodeAssert.match(
+    NodeFS.readFileSync(NodePath.join(copy, "apps/server/src/os-jank.ts"), "utf8"),
+    /"\.txcode"/,
+  );
 });
