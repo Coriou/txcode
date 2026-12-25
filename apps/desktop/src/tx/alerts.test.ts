@@ -125,7 +125,7 @@ it.layer(NodeServices.layer)("alert choices", (it) => {
         ),
       );
       assert.isFalse(app.writable);
-      yield* Effect.flip(app.set({ notifyOnFailure: true }));
+      assert.isTrue(yield* Effect.isFailure(app.set({ notifyOnFailure: true })));
       assert.equal(yield* fs.readFileString(source), original);
       assert.isFalse(yield* fs.exists(path.join(dir, ALERTS_FILE_NAME)));
       const retry = yield* start(dir);
@@ -150,7 +150,7 @@ it.layer(NodeServices.layer)("alert choices", (it) => {
         yield* fs.writeFileString(source, raw);
         const app = yield* start(dir);
         assert.isFalse(app.writable);
-        yield* Effect.flip(app.set({ notifyOnFailure: true }));
+        assert.isTrue(yield* Effect.isFailure(app.set({ notifyOnFailure: true })));
         assert.equal(yield* fs.readFileString(source), raw);
       }
     }),

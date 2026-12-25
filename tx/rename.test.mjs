@@ -75,14 +75,14 @@ const surprises = {
   ],
 };
 for (const [title, [file, change]] of Object.entries(surprises)) {
-  NodeTest.test(`stops on ${title}`, () => {
+  NodeTest.test(`stops on ${title}`, (t) => {
+    t.after(() => git("checkout", "-q", "--", "."));
     edit(file, change);
     const before = git("diff");
     const { status, stderr } = rename();
     NodeAssert.equal(status, 1);
     NodeAssert.ok(stderr.includes(file), stderr);
     NodeAssert.equal(git("diff"), before);
-    git("checkout", "-q", "--", ".");
   });
 }
 
