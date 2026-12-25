@@ -25,7 +25,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: [check, ours, server-1, server-2, server-3, server-4, server-5, web-1, browser-1, browser-2, packages-1, packages-2, packages-3, node-1]
+        job:
+          [
+            check,
+            ours,
+            server-1,
+            server-2,
+            server-3,
+            server-4,
+            server-5,
+            web-1,
+            browser-1,
+            browser-2,
+            packages-1,
+            packages-2,
+            packages-3,
+            node-1,
+          ]
         exclude:
           - job: ${{ github.ref_name == 'tx/light-upstream' && 'ours' || 'none' }}
     env:
@@ -101,7 +117,7 @@ jobs:
           node-version-file: package.json
           cache: false
           run-install: false
-      - run: vp install --frozen-lockfile --filter=@t3tools/scripts...
+      - run: vp install --frozen-lockfile
       - run: TMPDIR="$(cd "$TMPDIR" && pwd -P)" vp test run scripts/fork
 
   build:

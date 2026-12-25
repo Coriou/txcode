@@ -25,7 +25,7 @@ const isChoices = (value: unknown): value is Choices =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The choices an older Tx Code saved among upstream's settings, if any. */
-export function pickOldChoices(settings: Choices): Choices | null {
+function pickOldChoices(settings: Choices): Choices | null {
   const kept = OLD_KEYS.filter((key) => Object.hasOwn(settings, key));
   return kept.length === 0 ? null : Object.fromEntries(kept.map((key) => [key, settings[key]]));
 }

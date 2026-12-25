@@ -21,13 +21,20 @@ const occurrences = (text, find) => text.split(find).length - 1;
 
 for (const { file, find, count, why } of [...change, ...leave]) {
   const found = occurrences(read(file), find);
-  if (found !== count) problems.push(`${file}: ${found} instead of ${count} of ${JSON.stringify(find)} (${why})`);
+  if (found !== count)
+    problems.push(`${file}: ${found} instead of ${count} of ${JSON.stringify(find)} (${why})`);
 }
-for (const { file, find, put } of change) texts.set(file, read(file).replaceAll(find, () => put));
+for (const { file, find, put } of change)
+  texts.set(
+    file,
+    read(file).replaceAll(find, () => put),
+  );
 
 // Shipped source only. Comments, tests and translations open nothing.
-const shipped = /^(apps\/(desktop\/(src|resources)|server\/src|web\/(src|public|index\.html))|packages\/[^/]+\/src|scripts\/build-desktop-artifact\.ts)/;
-const skipped = /\.(test|spec|story)\.|TestHarness\.|\/i18n\/translations\/|\.(md|png|ico|woff2?|sqlite)$/;
+const shipped =
+  /^(apps\/(desktop\/(src|resources)|server\/src|web\/(src|public|index\.html))|packages\/[^/]+\/src|scripts\/build-desktop-artifact\.ts)/;
+const skipped =
+  /\.(test|spec|story)\.|TestHarness\.|\/i18n\/translations\/|\.(md|png|ico|woff2?|sqlite)$/;
 const list = execFileSync("git", ["-C", root, "ls-files", "-z"], { maxBuffer: 1 << 28 });
 const known = new Map(guarded.map((entry) => [entry.file, entry]));
 const seen = new Set();
@@ -41,17 +48,25 @@ for (const file of list.toString().split("\0")) {
   seen.add(file);
   const print = createHash("sha256").update(lines.toSorted().join("\n")).digest("hex").slice(0, 8);
   if (known.get(file)?.lines === `${lines.length}-${print}`) continue;
-  problems.push(`${file}: guarded names not in the list, "${lines.length}-${print}"\n    ${lines.join("\n    ")}`);
+  problems.push(
+    `${file}: guarded names not in the list, "${lines.length}-${print}"\n    ${lines.join("\n    ")}`,
+  );
 }
-for (const file of known.keys()) if (!seen.has(file)) problems.push(`${file}: listed as guarded, holds nothing`);
+for (const file of known.keys())
+  if (!seen.has(file)) problems.push(`${file}: listed as guarded, holds nothing`);
 for (const [, ...targets] of icons)
-  for (const target of targets) if (!existsSync(join(root, target))) problems.push(`${target}: no icon to replace`);
+  for (const target of targets)
+    if (!existsSync(join(root, target))) problems.push(`${target}: no icon to replace`);
 
 if (problems.length > 0) {
   console.error(`Nothing written. ${problems.length} surprise(s):\n- ${problems.join("\n- ")}`);
   process.exit(1);
 }
-for (const file of new Set(change.map((entry) => entry.file))) writeFileSync(join(root, file), read(file));
+for (const file of new Set(change.map((entry) => entry.file)))
+  writeFileSync(join(root, file), read(file));
 for (const [name, ...targets] of icons)
-  for (const target of targets) copyFileSync(join(import.meta.dirname, "icons", name), join(root, target));
-console.log(`${change.length} changes, ${leave.length + guarded.length} left alone, ${icons.length} icons.`);
+  for (const target of targets)
+    copyFileSync(join(import.meta.dirname, "icons", name), join(root, target));
+console.log(
+  `${change.length} changes, ${leave.length + guarded.length} left alone, ${icons.length} icons.`,
+);

@@ -10,10 +10,18 @@ socket.onerror = () => answer({ error: "no window" });
 socket.onmessage = ({ data }) => {
   const { result } = JSON.parse(data);
   const failed = result.exceptionDetails;
-  answer(failed ? { error: failed.exception?.description ?? failed.text } : { value: result.result.value ?? null });
+  answer(
+    failed
+      ? { error: failed.exception?.description ?? failed.text }
+      : { value: result.result.value ?? null },
+  );
 };
 socket.onopen = () =>
   socket.send(
-    JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }),
+    JSON.stringify({
+      id: 1,
+      method: "Runtime.evaluate",
+      params: { expression, awaitPromise: true, returnByValue: true },
+    }),
   );
 setTimeout(() => answer({ error: "no answer in 45 s" }), 45_000);
