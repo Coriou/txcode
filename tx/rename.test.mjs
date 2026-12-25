@@ -31,6 +31,7 @@ NodeTest.before(() => {
       "HEAD",
       "apps/desktop",
       "apps/server/src",
+      "apps/server/scripts",
       "apps/web",
       "packages",
       "scripts/build-desktop-artifact.ts",
@@ -46,6 +47,18 @@ NodeTest.before(() => {
 NodeTest.after(() => NodeFS.rmSync(copy, { recursive: true, force: true }));
 
 const surprises = {
+  "a profile generation": ["apps/server/src/config.ts", (s) => s + '\nconst x = "t3code-v3";'],
+  "a new data path": ["apps/server/src/config.ts", (s) => s + '\nconst x = ".t3-data";'],
+  "a sign-in key": ["apps/web/src/cloud/dpop.ts", (s) => s.replace("cloud-auth", "cloud-login")],
+  "a new sign-in key": ["apps/web/src/cloud/dpop.ts", (s) => s + '\nconst x = "t3code:auth:v2";'],
+  "a name moved into a comment": [
+    "apps/server/src/os-jank.ts",
+    (s) => s.replace('".t3"', '"other" /* ".t3" */'),
+  ],
+  "a key kept only in a comment": [
+    "apps/web/src/cloud/dpop.ts",
+    (s) => s.replace("const DPOP_KEY_ID", "// const DPOP_KEY_ID"),
+  ],
   "a changed text": ["apps/server/src/os-jank.ts", (text) => text.replace('".t3"', '".t4"')],
   "one occurrence more": ["apps/web/index.html", (text) => `${text}<!-- T3 Code -->`],
   "a new data folder line": [

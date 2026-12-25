@@ -6,6 +6,9 @@ const server = "apps/server/src";
 const releases = "https://github.com/Coriou/txcode/releases";
 const refusal = "Tx Code does not install official T3 Code releases. Update the Tx Code app instead.";
 
+const seed = "apps/server/scripts/migrate-dev-db.ts";
+const sqlite = "apps/server/scripts/t3-sqlite-state.ts";
+
 // prettier-ignore
 export const change = [
   // Where data lives. A wrong value opens, or starts, someone else's data.
@@ -46,6 +49,12 @@ export const change = [
   { file: "apps/web/src/lib/bootError.ts", find: "github.com/pingdotgg/t3code/issues/new", count: 1, put: "github.com/Coriou/txcode/issues/new", why: "Boot error reports" },
   { file: "apps/web/src/lib/bootError.ts", find: "npx t3 triage", count: 1, put: "t3 triage", why: "Use the installed command" },
 
+  // Developer commands in a renamed checkout. Never redirect a source database.
+  ...[seed, sqlite].map((file) => ({ file, find: 'import * as NodeOS from "node:os";', count: 1, put: 'import * as NodeOS from "node:os";\nimport { protectedDatabase } from "../../../tx/protect.mjs";', why: "Protect both homes in development tools" })),
+  { file: seed, find: 'const liveDatabase = path.join(sharedHome, "userdata", "statev2.sqlite");', count: 1, put: 'if (protectedDatabase(databasePath)) return yield* new MigrateDevDbSharedHomeError();\n  const liveDatabase = path.join(sharedHome, "userdata", "statev2.sqlite");', why: "No pruning live data" },
+  { file: seed, find: 'const lockPath = path.join(stateDir, "migrate-dev-db-lock.sqlite");', count: 1, put: 'const lockPath = path.join(stateDir, "migrate-dev-db-lock.sqlite");\n  if ([databasePath, snapshotPath, lockPath].some(protectedDatabase)) return yield* new MigrateDevDbSharedHomeError();', why: "No seeding live data" },
+  { file: sqlite, find: 'if (input.operation === "exec") {', count: 1, put: 'if (input.operation === "exec") {\n    if (protectedDatabase(databasePath)) return yield* new SqliteStateSharedHomeMutationError();', why: "No writes to live data" },
+
   // Visible names that carry no translation.
   { file: packager, find: '"T3 Code connects to devices', count: 1, put: '"Tx Code connects to devices', why: "Permission text" },
   { file: packager, find: '"Commands you run in T3 Code', count: 3, put: '"Commands you run in Tx Code', why: "Permission texts" },
@@ -67,6 +76,8 @@ export const change = [
 // Changing one of these loses data, breaks a link or breaks another machine.
 // prettier-ignore
 export const leave = [
+  { file: "apps/web/src/cloud/dpop.ts", find: 'DPOP_DATABASE_NAME = "t3code:cloud-auth"', count: 1, why: "Sign-in database" },
+  { file: "apps/web/src/cloud/dpop.ts", find: 'DPOP_KEY_ID = "relay-dpop-proof-key"', count: 1, why: "Sign-in key" },
   { file: packager, find: '    name: "t3code",\n    version: appVersion', count: 1, why: "Electron names the keychain item from it: saved connections" },
   { file: packager, find: 'schemes: ["t3code", "t3code-dev"]', count: 2, why: "Links: sign-in returns through them" },
   { file: `${desktop}/electron/ElectronProtocol.ts`, find: 'DESKTOP_PRODUCTION_SCHEME = "t3code"', count: 1, why: "Page address: local storage belongs to it" },
@@ -79,9 +90,13 @@ export const leave = [
 
 // Every line left with a guarded name, by file. `lines` is a fingerprint of their text:
 // a new or altered one stops the script, which prints them and the value to write here.
-export const guard = /(?<![\w)\]?.])\.t3(?![\w-])|t3code-v2|com\.t3tools/;
+export const guard = /(?<![\w)\]?.])\.t3(?![\w-])|\.t3-(?:data|home|profile|state|auth|config|v\d)|t3code-v\d|t3code:[\w:-]*(?:auth|session|sign-?in|token|key)|com\.t3tools/;
 // prettier-ignore
 export const guarded = [
+  { file: seed, lines: "7-efae7cc3", why: "Development database and its source" },
+  { file: sqlite, lines: "2-eb96ac56", why: "Development database" },
+  { file: "apps/web/src/cloud/dpop.ts", lines: "1-38f40af0", why: "Sign-in database" },
+  { file: "apps/web/src/components/onboarding/DesktopSignInStep.tsx", lines: "1-9875ded5", why: "Sign-in prompt" },
   { file: "apps/desktop/resources/linux/com.t3tools.t3code.metainfo.xml", lines: "2-e4646ac5", why: "Linux only" },
   { file: "apps/desktop/src/app/DesktopEarlyElectronStartup.ts", lines: "1-e28ec16b", why: "Linux only" },
   { file: "apps/desktop/src/snapShot/KdeSnapShot.ts", lines: "1-da96d510", why: "Linux only" },
