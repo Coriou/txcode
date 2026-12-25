@@ -1,0 +1,24 @@
+Tx Code
+
+Oh My Pi
+Select Supervised before sending the first message. Full access runs commands
+and writes files without asking, even with always-ask.
+
+In Settings, add a provider via Show more → Local ACP command. Choose the
+path to omp. Add these three arguments, one per row, in this order:
+
+    acp
+    --approval-mode
+    always-ask
+
+Without the last two rows, even Supervised can write files without asking.
+Check the mode again when switching threads. Accept edits allows file writes.
+The command uses the provider selected in Oh My Pi. Its costs do not appear
+on the app's usage page.
+
+Development
+Run node tx/rename.mjs . only in a disposable checkout with the scripts
+dependencies installed. The database guards apply to the renamed copy only.
+Never point the upstream developer commands at either real home. The stock
+installer scripts and npm launcher are separate from the desktop package.
+Use Settings in the app to install its bundled command.

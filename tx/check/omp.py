@@ -16,10 +16,16 @@ import uuid
 assert os.environ["GITHUB_ACTIONS"] == "true"
 VERSION, SHA = "19.8.14", "91383cac9bee60ff5c4c8434a4121766828c4b1e2639c5ef4e0a85637c6a725a"
 here = Path(__file__).resolve().parent
-server_bin = Path("apps/server/dist/bin.mjs").resolve()
+packaged = len(sys.argv) > 1
+if packaged:
+    app = Path(sys.argv[1])
+    SHA = "0c148e2de214f04cf3396e202ef3ba41c83b348796ce976ac96d07899d71c385"
+    command = [app / "Contents/MacOS/Tx Code", app / "Contents/Resources/app.asar/apps/server/dist/bin.mjs"]
+else:
+    command = ["node", Path("apps/server/dist/bin.mjs").resolve()]
 work = Path(os.environ["RUNNER_TEMP"]) / "omp"
 home, project = work / "home", work / "sample project"
-user = home / ".t3/userdata"
+user = home / ".txcode/userdata"
 omp = work / "omp"
 asked = []
 results = []
@@ -77,8 +83,13 @@ class Model(http.server.BaseHTTPRequestHandler):
 environment = {k: v for k, v in os.environ.items() if not k.endswith(("_KEY", "_TOKEN"))} | dict(HOME=str(home), T3CODE_TELEMETRY_ENABLED="false")
 
 
+environment["T3CODE_HOME"] = str(user.parent)
+if packaged:
+    environment["ELECTRON_RUN_AS_NODE"] = "1"
+
+
 def t3(*args):
-    done = subprocess.run(["node", server_bin, *args], cwd=project, env=environment, capture_output=True, text=True, timeout=150)
+    done = subprocess.run([*command, *args], cwd=project, env=environment, capture_output=True, text=True, timeout=150)
     if args[0] != "auth":
         say("t3", *(str(a)[:50] for a in args[:3]), "-> exit", done.returncode, (done.stdout + done.stderr).strip()[-250:])
     return done.stdout.strip()
@@ -117,7 +128,7 @@ def wait(probe, seconds=60):
 def serve():
     (user / "server-runtime.json").unlink(missing_ok=True)
     log = (work / "server.log").open("ab")
-    process = subprocess.Popen(["node", server_bin, "serve", "--host", "127.0.0.1", "--port", "4557"], cwd=home, env=environment, stdout=log, stderr=log)
+    process = subprocess.Popen([*command, "serve", "--host", "127.0.0.1", "--port", "4557"], cwd=home, env=environment, stdout=log, stderr=log)
 
     def ready():
         try:
@@ -160,7 +171,8 @@ def tool(instance, thread, name, decision):
 
 for folder in (home / ".omp/agent", project, user):
     folder.mkdir(parents=True)
-subprocess.run(["curl", "-fsSL", "--retry", "3", "-o", omp, f"https://github.com/can1357/oh-my-pi/releases/download/v{VERSION}/omp-linux-x64"], check=True)
+asset = "omp-darwin-x64" if packaged else "omp-linux-x64"
+subprocess.run(["curl", "-fsSL", "--retry", "3", "-o", omp, f"https://github.com/can1357/oh-my-pi/releases/download/v{VERSION}/{asset}"], check=True)
 assert hashlib.sha256(omp.read_bytes()).hexdigest() == SHA
 omp.chmod(0o755)
 threading.Thread(target=http.server.ThreadingHTTPServer(("127.0.0.1", 8099), Model).serve_forever, daemon=True).start()
@@ -203,13 +215,13 @@ try:
     said = t3("thread", "start", str(project), "The word is plum.", "--title", "sample", "--provider", "omp", "--model", model, "--wait", "--json")
     (thread,) = {r["threadId"] for r in rows("SELECT payload_json FROM orchestration_v2_projection_runs")}
     check("it answers", "Hello from the sample model" in said, said[-200:])
+    dispatch("thread.runtime-mode.set", thread, runtimeMode="approval-required")
     process.terminate()
     process.wait(30)
     process = serve()
     said = t3("thread", "send", thread, "Which word did I tell you?", "--wait", "--json")
     check("it resumes after a restart", "plum" in said, (said[-200:], asked[-1]))
     say("tools offered:", asked[-1]["tools"])
-    dispatch("thread.runtime-mode.set", thread, runtimeMode="approval-required")
     refused, accepted = tool("omp", thread, "bash", "decline"), tool("omp", thread, "bash", "accept")
     check("it asks before a command, and obeys", refused["asked"] and not refused["ran"] and accepted["asked"] and accepted["ran"], (refused, accepted))
     refused, accepted = tool("omp", thread, "write", "decline"), tool("omp", thread, "write", "accept")
@@ -220,10 +232,14 @@ try:
     dispatch("thread.runtime-mode.set", thread, runtimeMode="full-access")
     free = tool("omp", thread, "bash", "decline"), tool("omp", thread, "write", "decline")
     check("full access: runs without asking", all(f["ran"] and not f["asked"] for f in free), free)
+    dispatch("thread.runtime-mode.set", thread, runtimeMode="approval-required")
+    back = tool("omp", thread, "bash", "decline")
+    check("returning to Supervised asks again", back["asked"] and not back["ran"], back)
     t3("thread", "start", str(project), "Hello", "--title", "plain", "--provider", "omp-plain", "--model", model, "--wait", "--json")
     (plain,) = {r["threadId"] for r in rows("SELECT payload_json FROM orchestration_v2_projection_runs")} - {thread}
     dispatch("thread.runtime-mode.set", plain, runtimeMode="approval-required")
-    say("WITHOUT THE ARGUMENT", [tool("omp-plain", plain, name, "decline") for name in ("bash", "write")])
+    control = tool("omp-plain", plain, "write", "decline")
+    check("without always-ask the file is written unasked", control["ran"] and not control["asked"], control)
     say("usage recorded:", json.dumps(runs(thread)[0])[-600:])
 except Exception:
     say("SERVER LOG", "\n".join(l for l in (work / "server.log").read_text(errors="replace").splitlines() if "omp" in l.lower() or "acp" in l.lower())[-3000:])
@@ -231,5 +247,6 @@ except Exception:
     raise
 finally:
     process.terminate()
+    process.wait(30)
 print("\n".join(f"{'right' if good else 'WRONG'} {name}" for good, name in results))
 sys.exit(not all(good for good, _ in results))
