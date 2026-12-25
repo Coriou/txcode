@@ -2,11 +2,12 @@
 #   tx/light           upstream's tests, ours, the Intel package and its checks
 #   tx/light-wrong     three packages with one deliberate mistake each: the checks must catch them
 #   tx/light-upstream  the same tests on upstream's own commit, to compare a failure
+#   tx/light-omp       Oh My Pi through upstream's local ACP command, with an invented model
 name: Tx light
 
 on:
   push:
-    branches: [tx/light, tx/light-wrong, tx/light-upstream]
+    branches: [tx/light, tx/light-wrong, tx/light-upstream, tx/light-omp]
 
 permissions:
   contents: read
@@ -17,7 +18,7 @@ concurrency:
 
 jobs:
   tests:
-    if: github.repository == 'Coriou/txcode' && github.ref_name != 'tx/light-wrong'
+    if: github.repository == 'Coriou/txcode' && (github.ref_name == 'tx/light' || github.ref_name == 'tx/light-upstream')
     name: ${{ matrix.job }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -104,7 +105,7 @@ jobs:
       - run: TMPDIR="$(cd "$TMPDIR" && pwd -P)" vp test run scripts/fork
 
   build:
-    if: github.repository == 'Coriou/txcode' && github.ref_name != 'tx/light-upstream'
+    if: github.repository == 'Coriou/txcode' && (github.ref_name == 'tx/light' || github.ref_name == 'tx/light-wrong')
     name: build ${{ matrix.entry }}
     runs-on: macos-26-intel
     timeout-minutes: 90
@@ -146,7 +147,6 @@ jobs:
 
   package:
     needs: build
-    if: "!cancelled() && github.repository == 'Coriou/txcode' && github.ref_name != 'tx/light-upstream'"
     name: package ${{ matrix.entry }}
     runs-on: macos-26-intel
     timeout-minutes: 30
@@ -167,3 +167,14 @@ jobs:
           name: pictures-${{ matrix.entry }}
           path: ${{ runner.temp }}/check/proof
           retention-days: 1
+
+  omp:
+    if: github.repository == 'Coriou/txcode' && github.ref_name == 'tx/light-omp'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - *source
+      - *tools
+      - run: vp install --frozen-lockfile --filter=t3... --filter=@t3tools/web...
+      - run: vp run --filter t3 build
+      - run: python3 -u tx/check/omp.py
