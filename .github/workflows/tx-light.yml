@@ -1,6 +1,6 @@
 # Tx Code on upstream's code. The branch pushed says what runs:
 #   tx/light           upstream's tests, ours, the Intel package and its checks
-#   tx/light-wrong     three packages with one deliberate mistake each: the checks must catch them
+#   tx/light-wrong     four packages with one deliberate mistake each: the checks must catch them
 #   tx/light-upstream  the same tests on upstream's own commit, to compare a failure
 #   tx/light-omp       Oh My Pi through upstream's local ACP command, with an invented model
 name: Tx light
@@ -81,7 +81,7 @@ jobs:
         if: matrix.job == 'check' || startsWith(matrix.job, 'packages')
         run: vp run --filter @t3tools/desktop ensure:electron
       - name: Install Chromium
-        if: startsWith(matrix.job, 'server') || startsWith(matrix.job, 'browser')
+        if: startsWith(matrix.job, 'server') || startsWith(matrix.job, 'browser') || matrix.job == 'ours'
         run: |
           node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
           browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
@@ -104,10 +104,18 @@ jobs:
       - name: Our tests, once renamed
         if: matrix.job == 'ours'
         run: |
+          git fetch -q --no-tags --filter=blob:none --depth=1 origin "$UPSTREAM"
+          git diff --name-only --diff-filter=M "$UPSTREAM" HEAD > "$RUNNER_TEMP/shared"
+          diff -u tx/check/shared "$RUNNER_TEMP/shared"
           node --test tx/rename.test.mjs
           node tx/rename.mjs .
           git diff --stat
-          vp test run $(git ls-files '*/src/tx/*.test.ts' apps/server/src/usage/UsageFeed.test.ts)
+          cp tx/check/updates.txt apps/desktop/src/tx/updates.test.ts
+          cp tx/check/downloads.txt apps/server/src/policy/downloads.test.ts
+          badge=apps/web/src/components/ThreadNotificationCoordinator.badge.browser.test.ts
+          cat tx/check/alerts.browser.txt >> "$badge"
+          vp test run $(git ls-files '*/src/tx/*.test.ts' apps/server/src/usage/UsageFeed.test.ts) apps/desktop/src/tx/updates.test.ts apps/server/src/policy/downloads.test.ts "$badge"
+          python3 tx/check/homes.py
       - name: Upstream's tests, before the renaming
         if: matrix.job != 'check' && matrix.job != 'ours'
         run: python3 "$RUNNER_TEMP/tx/check/tests.py" "$JOB"
@@ -135,7 +143,7 @@ jobs:
     strategy: &entries
       fail-fast: false
       matrix:
-        entry: ${{ fromJSON(github.ref_name == 'tx/light-wrong' && '["data","profile","name"]' || '["right"]') }}
+        entry: ${{ fromJSON(github.ref_name == 'tx/light-wrong' && '["data","profile","feed","name"]' || '["right"]') }}
     steps:
       - *source
       - *tools
@@ -154,7 +162,7 @@ jobs:
         run: |
           export TMPDIR="$(cd "$TMPDIR" && pwd -P)" T3CODE_DESKTOP_SIGNED=false T3CODE_DESKTOP_UPDATE_REPOSITORY=
           # GitHub sets this address, and the packager would write it down as where updates come from.
-          if [[ "${{ matrix.entry }}" != profile ]]; then unset GITHUB_REPOSITORY; fi
+          if [[ "${{ matrix.entry }}" != feed ]]; then unset GITHUB_REPOSITORY; fi
           vp run dist:desktop:dmg:x64 --build-version "$VERSION" --output-dir "$RUNNER_TEMP/out"
           cd "$RUNNER_TEMP/out"
           shasum -a 256 "Tx-Code-$VERSION-x64.dmg" | tee SHA256SUMS
@@ -184,6 +192,9 @@ jobs:
         run: |
           (cd "$RUNNER_TEMP/out" && shasum -a 256 -c SHA256SUMS)
           python3 -u tx/check/package.py "$RUNNER_TEMP/out/Tx-Code-$VERSION-x64.dmg" "$VERSION" "${{ matrix.entry }}"
+      - name: Check Oh My Pi in this package after restart
+        if: matrix.entry == 'right'
+        run: python3 -u tx/check/omp.py "$RUNNER_TEMP/check/new/Tx Code.app"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

@@ -1,0 +1,5 @@
+apps/desktop/src/ipc/DesktopIpcHandlers.ts
+apps/desktop/src/preload.ts
+apps/server/src/server.ts
+apps/web/src/components/ThreadNotificationCoordinator.tsx
+apps/web/src/components/settings/SettingsPanels.tsx
