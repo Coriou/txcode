@@ -45,7 +45,7 @@ jobs:
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "$version [already tried]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$prior)." >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Merge in a disposable tree and check every rename
+      - name: Merge in a disposable tree and check shared files
         id: merge
         if: steps.pick.outputs.skip != 'true'
         shell: bash
@@ -80,6 +80,26 @@ jobs:
           git add tx/upstream
           echo "tree=$(git write-tree)" >> "$GITHUB_OUTPUT"
           git diff --binary --cached "$UPSTREAM" > "$RUNNER_TEMP/fork.patch"
+          git diff --cached --name-only --diff-filter=M "$UPSTREAM" > "$RUNNER_TEMP/shared"
+          if ! diff -u tx/check/shared "$RUNNER_TEMP/shared" > "$RUNNER_TEMP/unexpected"; then
+            echo "### Shared files changed on $VERSION" >> "$GITHUB_STEP_SUMMARY"
+            sed 's/^/    /' "$RUNNER_TEMP/unexpected" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - if: steps.pick.outputs.skip != 'true'
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+      - name: Install the compiler used by the rename checks
+        if: steps.pick.outputs.skip != 'true'
+        run: vp install --frozen-lockfile --filter=@t3tools/scripts...
+      - name: Check every rename before starting the Mac jobs
+        if: steps.pick.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.pick.outputs.version }}
+        run: |
           if ! node tx/rename.mjs . > "$RUNNER_TEMP/names" 2>&1; then
             echo "### Rename blocked on $VERSION" >> "$GITHUB_STEP_SUMMARY"
             sed 's/^/    /' "$RUNNER_TEMP/names" >> "$GITHUB_STEP_SUMMARY"
@@ -143,7 +163,7 @@ jobs:
         if: matrix.job == 'check' || startsWith(matrix.job, 'packages')
         run: vp run --filter @t3tools/desktop ensure:electron
       - name: Install Chromium
-        if: startsWith(matrix.job, 'server') || startsWith(matrix.job, 'browser')
+        if: startsWith(matrix.job, 'server') || startsWith(matrix.job, 'browser') || matrix.job == 'ours'
         run: |
           node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
           browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
@@ -169,7 +189,14 @@ jobs:
           node --test tx/rename.test.mjs
           node tx/rename.mjs .
           git diff --stat
-          vp test run $(git ls-files '*/src/tx/*.test.ts' apps/server/src/usage/UsageFeed.test.ts)
+          cp tx/check/updates.txt apps/desktop/src/tx/updates.test.ts
+          cp tx/check/downloads.txt apps/server/src/policy/downloads.test.ts
+          badge=apps/web/src/components/ThreadNotificationCoordinator.badge.browser.test.ts
+          cat tx/check/alerts.browser.txt >> "$badge"
+          vp test run $(git ls-files '*/src/tx/*.test.ts' apps/server/src/usage/UsageFeed.test.ts) apps/desktop/src/tx/updates.test.ts apps/server/src/policy/downloads.test.ts "$badge"
+          python3 tx/check/arguments.py
+          vp test run apps/web/src/components/settings/AddProviderInstanceDialog.environment.browser.test.tsx -t "creates a local command"
+          python3 tx/check/homes.py
       - name: Upstream's tests, before the renaming
         if: matrix.job != 'check' && matrix.job != 'ours'
         run: python3 tx/check/tests.py "$JOB"
@@ -243,6 +270,8 @@ jobs:
         run: |
           (cd "$RUNNER_TEMP/out" && shasum -a 256 -c SHA256SUMS)
           python3 -u tx/check/package.py "$RUNNER_TEMP/out/Tx-Code-$VERSION-x64.dmg" "$VERSION" right
+      - name: Exercise Oh My Pi in the package with a local model fixture
+        run: python3 -u tx/check/omp.py "$RUNNER_TEMP/check/new/Tx Code.app"
 
   result:
     needs: [prepare, tests, updater, build, package]
