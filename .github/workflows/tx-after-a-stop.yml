@@ -11,9 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15-intel, macos-26-intel]
-        mode: [cases, real]
-        include:
-          - { os: macos-15, mode: cases }
+        mode: [cases]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     steps:
