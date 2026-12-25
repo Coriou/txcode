@@ -103,8 +103,11 @@ import {
   addCliCommandToPath,
 } from "./methods/cliCommand.ts";
 
+import { installAlerts } from "../tx/alerts.ts";
+
 export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers")(function* () {
   const ipc = yield* DesktopIpc.DesktopIpc;
+  yield* installAlerts();
   yield* installNotificationBadge();
   yield* PreviewIpc.installPreviewEventForwarding();
 
