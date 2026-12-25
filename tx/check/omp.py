@@ -52,7 +52,7 @@ class Model(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["content-length"])))
-        said = [(m["role"], m["content"] if isinstance(m.get("content"), str) else json.dumps(m.get("content"))) for m in request["messages"]]
+        said = [(m["role"], m["content"] if isinstance(m.get("content"), str) else " ".join(part.get("text", "") for part in m.get("content") or [])) for m in request["messages"]]
         role, last = said[-1]
         tools = {t["function"]["name"]: t["function"]["parameters"] for t in request.get("tools", [])}
         asked.append(dict(messages=len(said), last=last[-400:], role=role, tools=sorted(tools)))
@@ -65,7 +65,6 @@ class Model(http.server.BaseHTTPRequestHandler):
             name, target = last.split("please use ", 1)[1].split()[:2]
             values = dict(command=f"echo sample > '{target}'", path=target, content="sample\n")
             shape = tools.get(name, dict(properties={}))
-            say("arguments of", name, json.dumps(shape)[:600])
             arguments = {k: values.get(k, "sample") for k in shape["properties"] if k in values or k in shape.get("required", [])}
             delta, reason = dict(tool_calls=[dict(index=0, id="call_" + uuid.uuid4().hex[:8], type="function",
                                                   function=dict(name=name, arguments=json.dumps(arguments)))]), "tool_calls"
