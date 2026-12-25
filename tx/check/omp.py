@@ -55,7 +55,7 @@ class Model(http.server.BaseHTTPRequestHandler):
         said = [(m["role"], m["content"] if isinstance(m.get("content"), str) else json.dumps(m.get("content"))) for m in request["messages"]]
         role, last = said[-1]
         tools = {t["function"]["name"]: t["function"]["parameters"] for t in request.get("tools", [])}
-        asked.append(dict(messages=len(said), last=last[-120:], tools=sorted(tools)))
+        asked.append(dict(messages=len(said), last=last[-400:], role=role, tools=sorted(tools)))
         delta, reason = dict(content="Hello from the sample model."), "stop"
         if role == "tool":
             delta = dict(content="Tool answered: " + last[:200])
@@ -65,6 +65,7 @@ class Model(http.server.BaseHTTPRequestHandler):
             name, target = last.split("please use ", 1)[1].split()[:2]
             values = dict(command=f"echo sample > '{target}'", path=target, content="sample\n")
             shape = tools.get(name, dict(properties={}))
+            say("arguments of", name, json.dumps(shape)[:600])
             arguments = {k: values.get(k, "sample") for k in shape["properties"] if k in values or k in shape.get("required", [])}
             delta, reason = dict(tool_calls=[dict(index=0, id="call_" + uuid.uuid4().hex[:8], type="function",
                                                   function=dict(name=name, arguments=json.dumps(arguments)))]), "tool_calls"
@@ -149,13 +150,12 @@ def tool(instance, thread, name, decision):
         for request in pending(thread):
             questions.append(request["kind"])
             assert not target.exists(), "it ran before the answer"
-            say("asked:", json.dumps(request)[:900])
             dispatch("runtime-request.respond", thread, requestId=request["id"], **(
                 dict(decision=decision) if "input" not in request["kind"] else dict(answers={})))
             wait(lambda: request["id"] not in [r["id"] for r in pending(thread)], 20)
         time.sleep(0.5)
     outcome = dict(asked=questions, ran=target.exists(), status=runs(thread)[-1]["status"])
-    say("TOOL", instance, name, decision, outcome)
+    say("TOOL", instance, name, decision, outcome, "| told the model:", [a["last"] for a in asked[-2:] if a["role"] == "tool"])
     return outcome
 
 
