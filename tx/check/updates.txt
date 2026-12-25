@@ -1,0 +1,28 @@
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
+import { makeHarness } from "../updates/updatesTestHarness.ts";
+import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
+import { unmanagedUpdatePolicy } from "../updates/DesktopUpdatePolicy.ts";
+import { DEFAULT_TELEMETRY_TIER } from "@t3tools/contracts/settings";
+
+for (const options of [
+  {},
+  { env: { T3CODE_DESKTOP_MOCK_UPDATES: "true" } },
+  { policy: { ...unmanagedUpdatePolicy, message: "Managed", feedUrl: "https://example.invalid" } },
+]) {
+  it.effect("disables updates " + JSON.stringify(options), () => {
+    const harness = makeHarness(options);
+    return Effect.scoped(Effect.gen(function* () {
+      const updates = yield* DesktopUpdates.DesktopUpdates;
+      yield* updates.configure;
+      yield* TestClock.adjust("10 minutes");
+      assert.equal((yield* updates.getState).status, "disabled");
+      assert.isFalse((yield* updates.check("menu")).checked);
+      assert.equal(harness.checkCount(), 0);
+      assert.deepEqual(harness.feedUrls(), []);
+      assert.equal(DEFAULT_TELEMETRY_TIER, "off");
+    })).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+}

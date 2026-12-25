@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { managedUpdateRefusal } from "../policy/managedUpdates.ts";
+import { ensurePinnedRuntimeInstalled } from "../cloud/pinnedRuntime.ts";
+
+it("refuses even a managed mirror", () => {
+  const limits = { updates: { mode: "auto", feedUrl: "https://example.invalid" } };
+  for (const policy of [undefined, { organization: "Sample", limits }]) {
+    assert.match(managedUpdateRefusal(policy, "nightly") ?? "", /Tx Code does not/);
+  }
+});
+it.effect("refuses service installs before accessing the network or cache", () =>
+  Effect.gen(function* () {
+    const error = yield* Effect.flip(ensurePinnedRuntimeInstalled({}));
+    assert.equal(error.step, "installing a standalone CLI in Tx Code");
+  }),
+);

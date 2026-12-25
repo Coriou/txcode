@@ -3,6 +3,8 @@
 const packager = "scripts/build-desktop-artifact.ts";
 const desktop = "apps/desktop/src";
 const server = "apps/server/src";
+const releases = "https://github.com/Coriou/txcode/releases";
+const refusal = "Tx Code does not install official T3 Code releases. Update the Tx Code app instead.";
 
 // prettier-ignore
 export const change = [
@@ -33,14 +35,16 @@ export const change = [
 
   // Behaviour.
   { file: "packages/contracts/src/settings.ts", find: 'DEFAULT_TELEMETRY_TIER: TelemetryTier = "minimal"', count: 1, put: 'DEFAULT_TELEMETRY_TIER: TelemetryTier = "off"', why: "Telemetry off unless chosen" },
-  {
-    file: `${server}/policy/managedUpdates.ts`,
-    find: "  const updates = document?.limits?.updates;\n  if (document === undefined || updates === undefined) return undefined;\n",
-    count: 1,
-    put: '  const updates = document?.limits?.updates;\n  if (document === undefined || updates === undefined)\n    return "Tx Code does not install official T3 Code releases. Update the Tx Code app instead.";\n',
-    why: "Refuses `t3 update`, server self-update and background downloads",
-  },
-  { file: `${server}/cli/install.ts`, find: "Only the standalone t3 can install itself. Use \\`${script}\\`, or Settings in the desktop app.", count: 1, put: "Tx Code does not use the official installer (${script}). Use Settings in the desktop app.", why: "Never sends anyone to the official installer" },
+  { file: `${desktop}/updates/DesktopUpdates.ts`, find: "const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;", count: 1, put: `const policy: DesktopUpdatePolicy.UpdatePolicy = { mode: "off", feedUrl: undefined, allowNightly: false, message: "${refusal}" };`, why: "Disable all desktop feeds, including mock and managed" },
+  { file: `${server}/policy/managedUpdates.ts`, find: "const updates = document?.limits?.updates;", count: 1, put: `return "${refusal}";\n  const updates = document?.limits?.updates;`, why: "Refuse CLI and server updates before looking for a version" },
+  { file: `${server}/cloud/pinnedRuntime.ts`, find: "pinnedRuntimeInstallLock.withPermit(installPinnedRuntime(input))", count: 1, put: 'Effect.fail(new PinnedRuntimeInstallError({ step: "installing a standalone CLI in Tx Code" }))', why: "No local service runtime install, even from cache" },
+  { file: `${server}/cli/install.ts`, find: 'if (!(yield* HostProcess.IsExecutable)) return Option.none();', count: 1, put: "return Option.none();", why: "Never offer or install a standalone runtime" },
+  { file: `${server}/cli/install.ts`, find: 'reason: `Only the standalone t3 can install itself. Use \\`${script}\\`, or Settings in the desktop app.`,', count: 1, put: 'reason: "Tx Code does not use the official installer. Use Settings in the desktop app.",', why: "Point to the bundled command" },
+  { file: `${desktop}/app/DesktopStartupRecovery.ts`, find: "https://github.com/pingdotgg/t3code/releases", count: 1, put: releases, why: "Startup recovery" },
+  { file: "apps/web/src/branding.ts", find: "https://t3.codes/download", count: 1, put: releases, why: "App download" },
+  { file: "apps/web/src/lib/bootError.ts", find: "https://t3.codes/download", count: 1, put: releases, why: "Boot recovery" },
+  { file: "apps/web/src/lib/bootError.ts", find: "github.com/pingdotgg/t3code/issues/new", count: 1, put: "github.com/Coriou/txcode/issues/new", why: "Boot error reports" },
+  { file: "apps/web/src/lib/bootError.ts", find: "npx t3 triage", count: 1, put: "t3 triage", why: "Use the installed command" },
 
   // Visible names that carry no translation.
   { file: packager, find: '"T3 Code connects to devices', count: 1, put: '"Tx Code connects to devices', why: "Permission text" },

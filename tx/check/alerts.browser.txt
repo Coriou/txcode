@@ -1,0 +1,20 @@
+
+// Run in the coordinator's own harness, in the runner's throwaway copy.
+it("falls back to the in-app alert if the system notification throws", async () => {
+  await using app = setup();
+  using _preferences = stubGlobal("txAlerts", { get: () => ({ notificationFocusRule: "always" }) });
+  const create = vi.fn();
+  using _notification = stubGlobal("Notification", class extends TestNotification {
+    constructor(title: string, options: NotificationOptions) {
+      super(title, options);
+      create();
+      throw new Error("System notifications unavailable");
+    }
+  });
+  focused = true;
+  state.inApp = true;
+  app.start();
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(state.toast).toHaveBeenCalledOnce();
+});
