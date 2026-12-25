@@ -89,6 +89,8 @@ jobs:
         run: |
           status=0
           vp run check || status=1
+          # A formatting fault stops the line above before the lint and the types.
+          pnpm exec effect-tsgo vp check --no-fmt || status=1
           vp run knip:check || status=1
           vp run i18n:check || status=1
           vp fmt $(git ls-files '*/src/tx/*' 'tx/*.mjs' 'tx/check/*.mjs' 'apps/server/src/usage/UsageFeed*' .github/workflows/tx-light.yml) || true
