@@ -4,6 +4,7 @@ const packager = "scripts/build-desktop-artifact.ts";
 const desktop = "apps/desktop/src";
 const server = "apps/server/src";
 
+// prettier-ignore
 export const change = [
   // Where data lives. A wrong value opens, or starts, someone else's data.
   { file: `${desktop}/app/DesktopStatePaths.ts`, find: '".t3"', count: 1, put: '".txcode"', why: "Data folder, as the app opens it" },
@@ -58,6 +59,7 @@ export const change = [
 ];
 
 // Changing one of these loses data, breaks a link or breaks another machine.
+// prettier-ignore
 export const leave = [
   { file: packager, find: '    name: "t3code",\n    version: appVersion', count: 1, why: "Electron names the keychain item from it: saved connections" },
   { file: packager, find: 'schemes: ["t3code", "t3code-dev"]', count: 2, why: "Links: sign-in returns through them" },
@@ -72,6 +74,7 @@ export const leave = [
 // Every line left with a guarded name, by file. `lines` is a fingerprint of their text:
 // a new or altered one stops the script, which prints them and the value to write here.
 export const guard = /(?<![\w)\]?.])\.t3(?![\w-])|t3code-v2|com\.t3tools/;
+// prettier-ignore
 export const guarded = [
   { file: "apps/desktop/resources/linux/com.t3tools.t3code.metainfo.xml", lines: "2-e4646ac5", why: "Linux only" },
   { file: "apps/desktop/src/app/DesktopEarlyElectronStartup.ts", lines: "1-e28ec16b", why: "Linux only" },
@@ -97,6 +100,7 @@ export const guarded = [
 
 // Ours, copied over upstream's.
 const web = "assets/nightly/nightly-web";
+// prettier-ignore
 export const icons = [
   ["app.png", "assets/nightly/nightly-macos-1024.png"],
   ["favicon.ico", `${web}-favicon.ico`, "apps/web/public/favicon.ico"],

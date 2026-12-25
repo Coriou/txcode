@@ -1,0 +1,169 @@
+# Tx Code on upstream's code. The branch pushed says what runs:
+#   tx/light           upstream's tests, ours, the Intel package and its checks
+#   tx/light-wrong     three packages with one deliberate mistake each: the checks must catch them
+#   tx/light-upstream  the same tests on upstream's own commit, to compare a failure
+name: Tx light
+
+on:
+  push:
+    branches: [tx/light, tx/light-wrong, tx/light-upstream]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tx-light-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    if: github.repository == 'Coriou/txcode' && github.ref_name != 'tx/light-wrong'
+    name: ${{ matrix.job }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [check, ours, server-1, server-2, server-3, server-4, server-5, web-1, browser-1, browser-2, packages-1, packages-2, packages-3, node-1]
+        exclude:
+          - job: ${{ github.ref_name == 'tx/light-upstream' && 'ours' || 'none' }}
+    env:
+      JOB: ${{ matrix.job }}
+      VITEST_MAX_WORKERS: "2"
+    steps:
+      - &source
+        name: Fetch the source without credentials
+        run: |
+          git init -q .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git sparse-checkout set --no-cone '/*' '!/.repos/' '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
+          git fetch -q --no-tags --filter=blob:none --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          cat tx/upstream >> "$GITHUB_ENV"
+          cp -R tx "$RUNNER_TEMP/tx"
+      - name: Take upstream's own commit
+        if: github.ref_name == 'tx/light-upstream'
+        run: |
+          git fetch -q --no-tags --filter=blob:none --depth=1 https://github.com/pingdotgg/t3code.git "$UPSTREAM"
+          git checkout -q --detach "$UPSTREAM"
+      - name: Install system libraries
+        if: startsWith(matrix.job, 'packages')
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get install -y -qq libsecret-1-dev pkg-config xvfb sqlite3 gawk
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --frozen-lockfile
+          save-pnpm-store: ${{ matrix.job == 'check' }}
+      - name: Install Electron
+        if: matrix.job == 'check' || startsWith(matrix.job, 'packages')
+        run: vp run --filter @t3tools/desktop ensure:electron
+      - name: Install Chromium
+        if: startsWith(matrix.job, 'server') || startsWith(matrix.job, 'browser')
+        run: |
+          node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+          browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
+          # Only this browser gets the user namespace its sandbox needs.
+          printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile tx-headless-shell %s flags=(unconfined) {\n  userns,\n}\n' "$browser" | sudo tee /etc/apparmor.d/tx-headless-shell
+          sudo apparmor_parser -r /etc/apparmor.d/tx-headless-shell
+          echo "T3CODE_TEST_HEADLESS_SHELL=$browser" >> "$GITHUB_ENV"
+      - name: Check types, style, unused code and translations
+        if: matrix.job == 'check'
+        run: |
+          status=0
+          vp run check || status=1
+          vp run knip:check || status=1
+          vp run i18n:check || status=1
+          vp fmt $(git ls-files '*/src/tx/*' 'tx/*.mjs' 'tx/check/*.mjs' 'apps/server/src/usage/UsageFeed*' .github/workflows/tx-light.yml) || true
+          git --no-pager diff
+          exit $status
+      - name: Our tests, once renamed
+        if: matrix.job == 'ours'
+        run: |
+          node --test tx/rename.test.mjs
+          node tx/rename.mjs .
+          git diff --stat
+          vp test run $(git ls-files '*/src/tx/*.test.ts' apps/server/src/usage/UsageFeed.test.ts)
+      - name: Upstream's tests, before the renaming
+        if: matrix.job != 'check' && matrix.job != 'ours'
+        run: python3 "$RUNNER_TEMP/tx/check/tests.py" "$JOB"
+
+  updater:
+    if: github.repository == 'Coriou/txcode' && github.ref_name == 'tx/light'
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - *source
+      - &tools
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+      - run: vp install --frozen-lockfile --filter=@t3tools/scripts...
+      - run: TMPDIR="$(cd "$TMPDIR" && pwd -P)" vp test run scripts/fork
+
+  build:
+    if: github.repository == 'Coriou/txcode' && github.ref_name != 'tx/light-upstream'
+    name: build ${{ matrix.entry }}
+    runs-on: macos-26-intel
+    timeout-minutes: 90
+    strategy: &entries
+      fail-fast: false
+      matrix:
+        entry: ${{ fromJSON(github.ref_name == 'tx/light-wrong' && '["data","profile","name"]' || '["right"]') }}
+    steps:
+      - *source
+      - *tools
+      - run: vp install --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+      - run: node tx/rename.mjs .
+      - name: Make one deliberate mistake
+        if: matrix.entry != 'right'
+        run: |
+          case "${{ matrix.entry }}" in
+            data) sed -i '' 's/"\.txcode"/".t3"/' apps/desktop/src/app/DesktopStatePaths.ts apps/server/src/os-jank.ts ;;
+            profile) sed -i '' 's/"txcode-v2"/"t3code-v2"/' apps/desktop/src/app/DesktopUserData.ts ;;
+            name) sed -i '' 's/^    name: "t3code",$/    name: "txcode",/' scripts/build-desktop-artifact.ts ;;
+          esac
+          git diff --stat
+      - name: Build the unsigned Intel package
+        run: |
+          export TMPDIR="$(cd "$TMPDIR" && pwd -P)" T3CODE_DESKTOP_SIGNED=false T3CODE_DESKTOP_UPDATE_REPOSITORY=
+          # GitHub sets this address, and the packager would write it down as where updates come from.
+          if [[ "${{ matrix.entry }}" != profile ]]; then unset GITHUB_REPOSITORY; fi
+          vp run dist:desktop:dmg:x64 --build-version "$VERSION" --output-dir "$RUNNER_TEMP/out"
+          cd "$RUNNER_TEMP/out"
+          shasum -a 256 "Tx-Code-$VERSION-x64.dmg" | tee SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: dmg-${{ matrix.entry }}
+          path: |
+            ${{ runner.temp }}/out/*.dmg
+            ${{ runner.temp }}/out/SHA256SUMS
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  package:
+    needs: build
+    if: "!cancelled() && github.repository == 'Coriou/txcode' && github.ref_name != 'tx/light-upstream'"
+    name: package ${{ matrix.entry }}
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    strategy: *entries
+    steps:
+      - *source
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: dmg-${{ matrix.entry }}
+          path: ${{ runner.temp }}/out
+      - name: Open a 5954 profile in it
+        run: |
+          (cd "$RUNNER_TEMP/out" && shasum -a 256 -c SHA256SUMS)
+          python3 -u tx/check/package.py "$RUNNER_TEMP/out/Tx-Code-$VERSION-x64.dmg" "$VERSION" "${{ matrix.entry }}"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pictures-${{ matrix.entry }}
+          path: ${{ runner.temp }}/check/proof
+          retention-days: 1
