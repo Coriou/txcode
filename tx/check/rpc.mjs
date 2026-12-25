@@ -23,5 +23,4 @@ for (const [i, { tag, payload }] of calls.entries()) {
     new Promise((done) => setTimeout(() => done({ _tag: "Timeout" }), 30000)),
   ]));
 }
-console.log(JSON.stringify(results));
-process.exit(0);
+process.stdout.write(JSON.stringify(results), () => process.exit(0));
