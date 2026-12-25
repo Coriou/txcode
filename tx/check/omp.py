@@ -79,7 +79,8 @@ environment = {k: v for k, v in os.environ.items() if not k.endswith(("_KEY", "_
 
 def t3(*args):
     done = subprocess.run(["node", server_bin, *args], cwd=project, env=environment, capture_output=True, text=True, timeout=150)
-    say("t3", *(str(a)[:50] for a in args[:3]), "-> exit", done.returncode, (done.stdout + done.stderr).strip()[-250:])
+    if args[0] != "auth":
+        say("t3", *(str(a)[:50] for a in args[:3]), "-> exit", done.returncode, (done.stdout + done.stderr).strip()[-250:])
     return done.stdout.strip()
 
 
@@ -189,8 +190,13 @@ subprocess.run(["git", "init", "-q", project], check=True)
 process = serve()
 try:
     t3("project", "add", str(project))
-    find = lambda: next((p for p in rpc("server.getConfig", {})["providers"] if p["instanceId"] == "omp" and p.get("models")), None)
-    provider = wait(find, 60) or {}
+    find = lambda: next((p for p in rpc("server.getConfig", {})["providers"] if p["instanceId"] == "omp"), {})
+    listing = lambda: any("sample-model" in m["slug"] for m in find().get("models", []))
+    if not wait(listing, 45):
+        say("not listed by itself after 45 s, so refreshed as the settings page does")
+        rpc("server.refreshProviders", {})
+        wait(listing, 45)
+    provider = find()
     models = [m["slug"] for m in provider.get("models", [])]
     check("it starts and lists its models", any("sample-model" in m for m in models), (provider.get("status"), provider.get("version"), len(models), models[:8]))
     model = next((m for m in models if "sample-model" in m), "sample/sample-model")
@@ -221,7 +227,7 @@ try:
     say("WITHOUT THE ARGUMENT", [tool("omp-plain", plain, name, "decline") for name in ("bash", "write")])
     say("usage recorded:", json.dumps(runs(thread)[0])[-600:])
 except Exception:
-    say("SERVER LOG", (work / "server.log").read_text(errors="replace")[-3000:])
+    say("SERVER LOG", "\n".join(l for l in (work / "server.log").read_text(errors="replace").splitlines() if "omp" in l.lower() or "acp" in l.lower())[-3000:])
     say("MODEL CALLS", asked[-5:])
     raise
 finally:
