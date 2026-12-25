@@ -1,0 +1,28 @@
+/bin/bash <<'END'
+set -eu
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C
+stop() { echo "REFUSED, folder not moved: $1"; exit 1; }
+app='/Applications/Tx Code.app'; root="$HOME/Library/Application Support/txcode-5954-6640"; rec="$root/record.txt"
+[ -d "$root" ] && [ ! -L "$root" ] && [ ! -L "$rec" ] && [ ! -L "$root/mount" ] || stop 'no ordinary folder'
+if [ -e "$rec" ]; then
+  perl -MFcntl=:flock -e 'open my $f,"<",shift or exit 2; flock($f,LOCK_EX|LOCK_NB) or exit 1' "$rec" || stop 'the run is still active'
+fi
+if [ -s "$rec" ]; then
+  tail -n 1 "$rec" | grep -Eq '^(aller /.*|données=.*|SHA256 [0-9a-f]{64}|(DÉBUT|FIN) aller (verrou|image|préparation|copie|contrôle|retrait)|DÉBUT aller installation)$' || stop 'this last line does not call for block 4'
+else
+  inside=$(ls -A "$root") || stop 'the folder cannot be read'
+  [ -z "$inside" ] || [ "$inside" = record.txt ] || stop 'files without a record'
+fi
+[ -d "$app" ] && [ ! -L "$app" ] && [ "$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")" = 0.1.16-nightly.20261209.5954 ] || stop '5954 is not in Applications'
+[ ! -e "$root/5954.app" ] && [ ! -e "$root/6640" ] || stop 'a parked 5954.app or a 6640 folder is there'
+if [ -d "$root/mount" ]; then
+  disk=$(stat -f %d "$root"); image=$(stat -f %d "$root/mount")
+  if [ "$disk" != "$image" ]; then hdiutil detach "$root/mount" || stop 'the image does not detach'; fi
+  [ ! -d "$root/mount" ] || [ "$(stat -f %d "$root/mount")" = "$disk" ] || stop 'the image is still attached'
+fi
+to="$root-stopped-$(date +%Y%m%d-%H%M%S)"
+[ ! -e "$to" ] && [ ! -L "$to" ] || stop 'its new name is taken'
+mv -n "$root" "$to" || stop 'macOS refused the move'
+[ ! -e "$root" ] && [ -d "$to" ] || { echo 'NOT SURE: block 0 again'; exit 1; }
+echo "READY: set aside as $to"
+END

@@ -1,0 +1,16 @@
+/bin/bash <<'END'
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C
+app='/Applications/Tx Code.app'; root="$HOME/Library/Application Support/txcode-5954-6640"; rec="$root/record.txt"
+if [ ! -e "$root" ]; then echo 'RUN: no folder, nothing was started'
+elif [ ! -e "$rec" ]; then echo 'RUN: a folder without a record'
+elif perl -MFcntl=:flock -e 'open my $f,"<",shift or exit 2; flock($f,LOCK_EX|LOCK_NB) or exit 1' "$rec"; then echo 'RUN: OVER'
+else echo 'RUN: STILL ACTIVE, or the record cannot be read. Touch nothing'; fi
+if [ -s "$rec" ]; then
+  echo "LAST LINE: $(tail -n 1 "$rec")"
+  [ -z "$(tail -c 1 "$rec")" ] || echo 'THE LAST LINE IS CUT SHORT'
+elif [ -e "$rec" ]; then echo 'LAST LINE: none, the record is empty'; fi
+for p in "$app" "$root/5954.app" "$root/6640.app"; do
+  if [ -e "$p" ]; then echo "+ $(plutil -extract CFBundleShortVersionString raw -o - "$p/Contents/Info.plist" 2>&1)  $p"; else echo "- $p"; fi
+done
+if ps -axww -o comm= | grep -Eq '(^ *|/)Tx Code([ /.(]|$)'; then echo 'Tx Code is OPEN'; else echo 'Tx Code is closed'; fi
+END

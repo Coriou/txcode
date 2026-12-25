@@ -1,0 +1,37 @@
+/bin/bash <<'END'
+set -eu
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C
+stop() { echo "REFUSED, nothing moved: $1"; exit 1; }
+version() { plutil -extract CFBundleShortVersionString raw -o - "$1/Contents/Info.plist"; }
+app='/Applications/Tx Code.app'; other='/Applications/Tx Code (Nightly).app'
+root="$HOME/Library/Application Support/txcode-5954-6640"; rec="$root/record.txt"; live="$HOME/.txcode/userdata/statev2.sqlite"
+[ -d "$root" ] && [ ! -L "$root" ] && [ -f "$rec" ] && [ ! -L "$rec" ] || stop 'no ordinary folder and record'
+perl -MFcntl=:flock -e 'open my $f,"<",shift or exit 2; flock($f,LOCK_EX|LOCK_NB) or exit 1' "$rec" || stop 'the run is still active'
+programs=$(ps -axww -o comm=) && [ -n "$programs" ] || stop 'the list of programs cannot be read'
+if printf '%s\n' "$programs" | grep -Eq '(^ *|/)Tx Code([ /.(]|$)'; then stop 'Tx Code is open'; fi
+case "$(tail -n 1 "$rec")" in
+  'DÉBUT aller retrait'|'FIN aller retrait'|'DÉBUT aller installation') v=5954; data=never ;;
+  'DÉBUT retour retrait'|'FIN retour retrait'|'DÉBUT retour rangement') v=6640; data=before ;;
+  'FIN retour remise'|'DÉBUT retour installation') v=5954; data=after ;;
+  *) stop 'this last line does not call for block 3' ;;
+esac
+if [ "$v" = 5954 ]; then want=0.1.16-nightly.20261209.5954; else want=0.1.18-nightly.20261222.6640; fi
+[ ! -e "$app" ] && [ ! -L "$app" ] || stop 'Applications already has a Tx Code'
+[ ! -e "$other" ] && [ ! -L "$other" ] || stop 'Applications has a Tx Code (Nightly)'
+from="$root/$v.app"
+[ -d "$from" ] && [ ! -L "$from" ] || stop "no ordinary $v.app in the folder"
+[ "$(version "$from")" = "$want" ] || stop "$v.app is not version $want"
+[ -f "$live" ] && [ ! -L "$live" ] && [ -s "$live" ] || stop 'the database is not in its place'
+case $data in
+  never) [ ! -e "$root/6640" ] && [ ! -L "$root/6640" ] || stop 'a 6640 folder that an update never makes' ;;
+  before) if [ -e "$root/6640" ] || [ -L "$root/6640" ]; then
+      [ -d "$root/6640" ] && [ ! -L "$root/6640" ] || stop 'the 6640 folder is not an ordinary one'
+      inside=$(find "$root/6640" -mindepth 2) || stop 'the 6640 folder cannot be read'
+      [ -z "$inside" ] || stop 'part of the data has been moved'
+    fi ;;
+  after) [ -s "$root/6640/data/statev2.sqlite" ] && [ ! -e "$root/restore/data/statev2.sqlite" ] || stop 'the data is not where the record says' ;;
+esac
+mv -n "$from" "$app" || stop 'macOS refused the move'
+[ ! -e "$from" ] && [ "$(version "$app")" = "$want" ] || { echo 'NOT SURE: block 0 again, open nothing'; exit 1; }
+echo "BACK: $v is in Applications"
+END
