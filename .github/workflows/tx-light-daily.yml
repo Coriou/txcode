@@ -31,11 +31,11 @@ jobs:
         run: |
           fork=$(git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/tx/light | cut -f1)
           git ls-remote --tags "$SOURCE" '*v*-nightly.*' |
-            sed -En 's@^([0-9a-f]{40})[[:space:]]refs/tags/(nightly-)?v([0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+)(\^\{\})?$@\3 \4 \1@p' |
-            sort -k1,1V -k2,2 > "$RUNNER_TEMP/tags"
-          read -r version upstream < <(tail -1 "$RUNNER_TEMP/tags" | awk '{print $1, $NF}')
+            sed -En 's@^([0-9a-f]{40})[[:space:]]refs/tags/(nightly-)?v([0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+)(\^\{\})?$@\3 \1 \4@p' |
+            LC_ALL=C sort -k1,1V -k3,3 > "$RUNNER_TEMP/tags"
+          read -r version upstream < <(tail -1 "$RUNNER_TEMP/tags" | awk '{print $1, $2}')
           [[ "$fork" =~ ^[0-9a-f]{40}$ && "$upstream" =~ ^[0-9a-f]{40}$ ]]
-          marker=example-$version-$upstream-$fork
+          marker=tried-$version-$upstream-$fork
           printf 'version=%s\nupstream=%s\nfork=%s\nmarker=%s\n' "$version" "$upstream" "$fork" "$marker" >> "$GITHUB_OUTPUT"
           curl -fsSL --retry 3 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts?name=$marker" > "$RUNNER_TEMP/prior"
           prior=$(jq -r '[.artifacts[] | select(.expired == false and
@@ -80,8 +80,6 @@ jobs:
           git add tx/upstream
           echo "tree=$(git write-tree)" >> "$GITHUB_OUTPUT"
           git diff --binary --cached "$UPSTREAM" > "$RUNNER_TEMP/fork.patch"
-          # Exercise the failure report with a missing data-folder entry.
-          sed -i 's/"\.t3"/".example"/' apps/server/src/os-jank.ts
           if ! node tx/rename.mjs . > "$RUNNER_TEMP/names" 2>&1; then
             echo "### Rename blocked on $VERSION" >> "$GITHUB_STEP_SUMMARY"
             sed 's/^/    /' "$RUNNER_TEMP/names" >> "$GITHUB_STEP_SUMMARY"
@@ -257,6 +255,7 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
           FORK: ${{ needs.prepare.outputs.fork }}
           UPSTREAM: ${{ needs.prepare.outputs.upstream }}
+          TREE: ${{ needs.prepare.outputs.tree }}
           URL: ${{ needs.build.outputs.url }}
           RESULTS: ${{ toJSON(needs) }}
         run: |
@@ -266,11 +265,11 @@ jobs:
           else
             echo "### Clean · $VERSION · [Intel DMG and checksum, unsigned, 1 day]($URL)"
           fi > "$RUNNER_TEMP/result.txt"
-          echo "Fork $FORK · upstream $UPSTREAM" >> "$RUNNER_TEMP/result.txt"
+          echo "Fork $FORK · upstream $UPSTREAM · tree $TREE" >> "$RUNNER_TEMP/result.txt"
           cat "$RUNNER_TEMP/result.txt" >> "$GITHUB_STEP_SUMMARY"
-          test -z "$failed" && test -n "$URL"
+          [[ -z "$failed" && -n "$URL" ]]
       - name: Remember this pair, including blocked trials
-        if: always() && needs.prepare.outputs.marker != ''
+        if: always() && !cancelled() && needs.prepare.outputs.marker != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ${{ needs.prepare.outputs.marker }}
