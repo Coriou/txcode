@@ -15,7 +15,7 @@ function resolve(file) {
 
 export function protectedDatabase(file) {
   const target = resolve(NodePath.resolve(file));
-  const canonical = (path) => (process.platform === "linux" ? path : path.toLowerCase());
+  const canonical = (path) => (NodeOS.platform() === "linux" ? path : path.toLowerCase());
   for (const name of [".t3", ".txcode"]) {
     const home = resolve(NodePath.join(NodeOS.homedir(), name));
     const data = resolve(NodePath.join(home, "userdata"));

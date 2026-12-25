@@ -39,7 +39,11 @@ const FOCUSED_KINDS: Record<string, AlertKind> = {
 export function readChoices(saved: unknown): AlertChoices {
   if (typeof saved !== "object" || saved === null) return NOTHING_CHOSEN;
   const raw = saved as Record<string, unknown>;
-  if (!Object.values(KEYS).some((key) => key in raw) && !("notificationFocusRule" in raw) && !("notificationForegroundKinds" in raw)) {
+  if (
+    !Object.values(KEYS).some((key) => key in raw) &&
+    !("notificationFocusRule" in raw) &&
+    !("notificationForegroundKinds" in raw)
+  ) {
     return NOTHING_CHOSEN;
   }
   const foreground = raw.notificationForegroundKinds;
@@ -94,7 +98,8 @@ if (!bridge()) {
   try {
     if (readStorage(STORAGE_KEY) === null) {
       const old = readChoices(readStorage("t3code:client-settings:v1"));
-      if (old !== NOTHING_CHOSEN) localStorage.setItem(STORAGE_KEY, JSON.stringify(writeChoices(old)));
+      if (old !== NOTHING_CHOSEN)
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(writeChoices(old)));
     }
   } catch {
     blocked = true;
@@ -140,6 +145,7 @@ export async function saveChoice(key: AlertKind | "focus", value: boolean | Focu
     });
   }
   const channel = new BroadcastChannel(STORAGE_KEY);
+  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel only reaches this origin.
   channel.postMessage(null);
   channel.close();
 }

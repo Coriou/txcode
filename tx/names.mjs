@@ -4,7 +4,8 @@ const packager = "scripts/build-desktop-artifact.ts";
 const desktop = "apps/desktop/src";
 const server = "apps/server/src";
 const releases = "https://github.com/Coriou/txcode/releases";
-const refusal = "Tx Code does not install official T3 Code releases. Update the Tx Code app instead.";
+const refusal =
+  "Tx Code does not install official T3 Code releases. Update the Tx Code app instead.";
 
 const seed = "apps/server/scripts/migrate-dev-db.ts";
 const sqlite = "apps/server/scripts/t3-sqlite-state.ts";
@@ -90,7 +91,8 @@ export const leave = [
 
 // Every line left with a guarded name, by file. `lines` is a fingerprint of their text:
 // a new or altered one stops the script, which prints them and the value to write here.
-export const guard = /(?<![\w)\]?.])\.t3(?![\w-])|\.t3-(?:data|home|profile|state|auth|config|v\d)|t3code-v\d|t3code:[\w:-]*(?:auth|session|sign-?in|token|key)|com\.t3tools/;
+export const guard =
+  /(?<![\w)\]?.])\.t3(?![\w-])|\.t3-(?:data|home|profile|state|auth|config|v\d)|t3code-v\d|t3code:[\w:-]*(?:auth|session|sign-?in|token|key)|com\.t3tools/;
 // prettier-ignore
 export const guarded = [
   { file: seed, lines: "7-efae7cc3", why: "Development database and its source" },

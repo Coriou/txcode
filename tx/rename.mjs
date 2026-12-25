@@ -3,7 +3,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
-import { createRequire } from "node:module";
+import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import { change, guard, guarded, icons, leave } from "./names.mjs";
 
@@ -19,13 +19,15 @@ const read = (file) => {
   return texts.get(file);
 };
 // Use the compiler already installed for scripts, so URLs, templates and JSX are not comments.
-const ts = createRequire(new URL("../scripts/package.json", import.meta.url))("typescript-legacy");
+const requireScript = NodeModule.createRequire(new URL("../scripts/package.json", import.meta.url));
+const ts = requireScript("typescript-legacy");
 const sources = new Map();
 function inComment(file, text, offset) {
   if (/\.(?:html|svg)$/.test(file))
     return text.lastIndexOf("<!--", offset) > text.lastIndexOf("-->", offset);
   if (!/\.[cm]?[jt]sx?$/.test(file)) return false;
-  if (!sources.has(file)) sources.set(file, ts.createSourceFile(file, text, ts.ScriptTarget.Latest));
+  if (!sources.has(file))
+    sources.set(file, ts.createSourceFile(file, text, ts.ScriptTarget.Latest));
   const source = sources.get(file);
   const token = ts.getTokenAtPosition(source, offset);
   return offset < token.getStart(source);
@@ -35,7 +37,8 @@ for (const { file, find, count, why } of [...change, ...leave]) {
   const text = read(file);
   const found = text.split(find).length - 1;
   for (let at = text.indexOf(find); at >= 0; at = text.indexOf(find, at + find.length)) {
-    if (inComment(file, text, at + find.search(/\S/))) problems.push(`${file}: in a comment (${why})`);
+    if (inComment(file, text, at + find.search(/\S/)))
+      problems.push(`${file}: in a comment (${why})`);
   }
   if (found !== count)
     problems.push(`${file}: ${found} instead of ${count} of ${JSON.stringify(find)} (${why})`);

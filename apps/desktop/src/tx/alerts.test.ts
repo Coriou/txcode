@@ -11,7 +11,7 @@ import { GET_ALERTS_CHANNEL, SET_ALERTS_CHANNEL } from "./alertsChannels.ts";
 
 const start = Effect.fnUntraced(function* (stateDir: string) {
   const path = yield* Path.Path;
-  const invoke = new Map<string, (raw: unknown) => Effect.Effect<unknown, unknown>>();
+  const invoke = new Map<string, (raw: unknown) => Effect.Effect<unknown, string>>();
   const sync = new Map<string, () => Effect.Effect<unknown>>();
   const context = yield* Effect.context<never>();
   const writable = yield* installAlerts().pipe(
@@ -26,7 +26,7 @@ const start = Effect.fnUntraced(function* (stateDir: string) {
           Effect.contextWith((services) =>
             Effect.sync(() => {
               invoke.set(channel, (raw) =>
-                handler(raw).pipe(Effect.provideContext(services)),
+                handler(raw).pipe(Effect.provideContext(services), Effect.mapError(String)),
               );
             }),
           ),
@@ -93,7 +93,10 @@ it.layer(NodeServices.layer)("alert choices", (it) => {
       assert.isTrue(app.writable);
       assert.deepEqual(yield* app.get, { notifyOnFailure: false });
       yield* Effect.all(
-        [app.set({ notifyOnUserInputRequested: false }), app.set({ notificationFocusRule: "always" })],
+        [
+          app.set({ notifyOnUserInputRequested: false }),
+          app.set({ notificationFocusRule: "always" }),
+        ],
         { concurrency: 2 },
       );
       assert.deepEqual(yield* (yield* start(dir)).get, {
@@ -101,6 +104,33 @@ it.layer(NodeServices.layer)("alert choices", (it) => {
         notifyOnUserInputRequested: false,
         notificationFocusRule: "always",
       });
+    }),
+  );
+
+  it.effect("keeps the original and refuses edits until an interrupted import can retry", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const source = path.join(dir, "client-settings.json");
+      const original = '{"notifyOnFailure":false}';
+      yield* fs.writeFileString(source, original);
+      const app = yield* start(dir).pipe(
+        Effect.provideService(
+          FileSystem.FileSystem,
+          FileSystem.FileSystem.of({
+            ...fs,
+            rename: (_, to) => fs.rename(path.join(dir, "missing"), to),
+          }),
+        ),
+      );
+      assert.isFalse(app.writable);
+      yield* Effect.flip(app.set({ notifyOnFailure: true }));
+      assert.equal(yield* fs.readFileString(source), original);
+      assert.isFalse(yield* fs.exists(path.join(dir, ALERTS_FILE_NAME)));
+      const retry = yield* start(dir);
+      assert.isTrue(retry.writable);
+      assert.deepEqual(yield* retry.get, { notifyOnFailure: false });
     }),
   );
 
@@ -120,7 +150,7 @@ it.layer(NodeServices.layer)("alert choices", (it) => {
         yield* fs.writeFileString(source, raw);
         const app = yield* start(dir);
         assert.isFalse(app.writable);
-        assert.isTrue(yield* Effect.isFailure(app.set({ notifyOnFailure: true })));
+        yield* Effect.flip(app.set({ notifyOnFailure: true }));
         assert.equal(yield* fs.readFileString(source), raw);
       }
     }),

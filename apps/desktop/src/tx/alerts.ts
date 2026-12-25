@@ -93,7 +93,10 @@ export const installAlerts = Effect.fn("desktop.tx.installAlerts")(function* () 
           if (!writable) return yield* invalid;
           const patch = yield* decodeChoices(raw);
           if (!Object.keys(patch).length) return yield* invalid;
-          const next = { ...(current ?? { notificationFocusRule: "unfocused" as const }), ...patch };
+          const next = {
+            ...(current ?? { notificationFocusRule: "unfocused" as const }),
+            ...patch,
+          };
           yield* save(next);
           current = next;
         }),

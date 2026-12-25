@@ -115,6 +115,8 @@ jobs:
           badge=apps/web/src/components/ThreadNotificationCoordinator.badge.browser.test.ts
           cat tx/check/alerts.browser.txt >> "$badge"
           vp test run $(git ls-files '*/src/tx/*.test.ts' apps/server/src/usage/UsageFeed.test.ts) apps/desktop/src/tx/updates.test.ts apps/server/src/policy/downloads.test.ts "$badge"
+          python3 tx/check/arguments.py
+          vp test run apps/web/src/components/settings/AddProviderInstanceDialog.environment.browser.test.tsx -t "creates a local command"
           python3 tx/check/homes.py
       - name: Upstream's tests, before the renaming
         if: matrix.job != 'check' && matrix.job != 'ours'
