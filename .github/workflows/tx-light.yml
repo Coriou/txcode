@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: tx-light-faults-${{ github.ref }}
+  group: tx-light-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -25,7 +25,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: [check, ours]
+        job:
+          [
+            check,
+            ours,
+            server-1,
+            server-2,
+            server-3,
+            server-4,
+            server-5,
+            web-1,
+            browser-1,
+            browser-2,
+            packages-1,
+            packages-2,
+            packages-3,
+            node-1,
+          ]
         exclude:
           - job: ${{ github.ref_name == 'tx/light-upstream' && 'ours' || 'none' }}
     env:
@@ -102,29 +118,12 @@ jobs:
           python3 tx/check/arguments.py
           vp test run apps/web/src/components/settings/AddProviderInstanceDialog.environment.browser.test.tsx -t "creates a local command"
           python3 tx/check/homes.py
-      - name: Demonstrate the regressions on the old code
-        if: matrix.job == 'ours'
-        run: |
-          before=eb6f438420473a640dba772a19933c8407f1fdab
-          git fetch -q --no-tags --filter=blob:none --depth=1 origin "$before"
-          git restore --worktree .
-          git restore --source="$before" --worktree tx/rename.mjs tx/names.mjs apps/desktop/src/tx/alerts.ts apps/web/src/tx/alerts.ts apps/web/src/components/ThreadNotificationCoordinator.tsx
-          if node --test --test-reporter=tap tx/rename.test.mjs > "$RUNNER_TEMP/names"; then exit 1; fi
-          grep '^not ok' "$RUNNER_TEMP/names"
-          grep -q '^# fail 6$' "$RUNNER_TEMP/names"
-          node tx/rename.mjs .
-          badge=apps/web/src/components/ThreadNotificationCoordinator.badge.browser.test.ts
-          cat tx/check/alerts.browser.txt >> "$badge"
-          if vp test run --reporter=json --outputFile="$RUNNER_TEMP/before.json" apps/{desktop,web}/src/tx/alerts.test.ts apps/desktop/src/tx/updates.test.ts apps/server/src/policy/downloads.test.ts "$badge"; then exit 1; fi
-          jq -r '.testResults[].assertionResults[] | select(.status=="failed") | .fullName' "$RUNNER_TEMP/before.json"
-          jq -e '.numFailedTests >= 9' "$RUNNER_TEMP/before.json"
-          if python3 tx/check/homes.py; then exit 1; fi
       - name: Upstream's tests, before the renaming
         if: matrix.job != 'check' && matrix.job != 'ours'
         run: python3 "$RUNNER_TEMP/tx/check/tests.py" "$JOB"
 
   updater:
-    if: false
+    if: github.repository == 'Coriou/txcode' && github.ref_name == 'tx/light'
     runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
@@ -146,7 +145,7 @@ jobs:
     strategy: &entries
       fail-fast: false
       matrix:
-        entry: [data, profile, feed, name]
+        entry: ${{ fromJSON(github.ref_name == 'tx/light-wrong' && '["data","profile","feed","name"]' || '["right"]') }}
     steps:
       - *source
       - *tools
