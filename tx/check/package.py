@@ -11,6 +11,7 @@ import re
 import secrets
 import shutil
 import signal
+import socket
 import sqlite3
 import struct
 import subprocess
@@ -24,9 +25,13 @@ OLD = "0.1.16-nightly.20261209.5954"
 OLD_SHA = "f83200842769fe7fd2bae27d5b520587f5cf93d5670191919cf609ecc3cf5c0a"
 CATCHES = {
     "right": set(),
-    "data": {"decoy .t3 unchanged", "the threads are listed"},
-    "profile": {"decoy t3code-v2 unchanged", "local storage is kept", "the package has no update address"},
-    "name": {"the saved connection is read"},
+    "data": {"the expected server started", "decoy .t3 unchanged", "the threads are listed", "the alert choices are kept",
+             "the alert choices outlive upstream's own save", "the saved connection is read",
+             "threads and messages are unchanged in the database"},
+    "profile": {"decoy t3code-v2 unchanged", "local storage is kept"},
+    "feed": {"the package has no update address"},
+    "name": {"the saved connection is read", "no other keychain item appears",
+             "both use the same keychain item", "exact package name"},
 }[wrong]
 PORT = "9333"
 here = Path(__file__).resolve().parent
@@ -114,7 +119,7 @@ def packaged_manifest(app):
 
 def cli(app, *args):
     return run(app / "Contents/MacOS" / plist(app)["CFBundleExecutable"], app / "Contents/Resources/app.asar/apps/server/dist/bin.mjs", *args,
-               cwd=home, env=dict(os.environ, ELECTRON_RUN_AS_NODE="1", T3CODE_TELEMETRY_ENABLED="false"))
+               cwd=home, env=dict(os.environ, ELECTRON_RUN_AS_NODE="1"))
 
 
 # ---- a real, temporary keychain
@@ -176,7 +181,8 @@ def start(app):
     assert not processes()
     for folder in (user, decoys[".t3"] / "userdata"):
         (folder / "server-runtime.json").unlink(missing_ok=True)
-    must("open", "--env", "T3CODE_TELEMETRY_ENABLED=false", "--env", "T3CODE_DISABLE_AUTO_UPDATE=true", "-a", app, "--args", f"--remote-debugging-port={PORT}")
+    flags = ["--env", "T3CODE_TELEMETRY_ENABLED=false", "--env", "T3CODE_DISABLE_AUTO_UPDATE=true"] if app == old else []
+    must("open", *flags, "-a", app, "--args", f"--remote-debugging-port={PORT}")
     shown = wait(lambda: page("!!window.desktopBridge && document.querySelectorAll('li[data-thread-item]').length"), 90)
     say("started", app.parent.name, "threads in view:", shown)
 
@@ -208,10 +214,19 @@ def threads():
 
 def sample(database):
     database.parent.mkdir(parents=True)
-    shutil.copyfile(repo / "scripts/fixtures/desktop-launch/statev2.sqlite", database)
+    fixture = (repo / "scripts/fixtures/desktop-launch/statev2.sqlite").read_bytes()
+    if database.is_relative_to(decoys[".t3"]):
+        # The fixture contains this ID in its event history, projections and indexes.
+        # Keep the byte length and sort order, and check SQLite before the app sees it.
+        fixture = fixture.replace(b"launch-check-thread", b"launch-decoy-thread")
+    database.write_bytes(fixture)
     # One thread belongs to 5954's own Oh My Pi, which upstream does not know.
     omp, thread = json.dumps(dict(instanceId="omp", model="sample/sample-model")), ("launch-check-thread",)
+    if database.is_relative_to(decoys[".t3"]):
+        thread = ("launch-decoy-thread",)
     with sqlite3.connect(database) as db:
+        assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        assert db.execute("SELECT count(*) FROM orchestration_v2_projection_threads WHERE thread_id=?", thread).fetchone() == (1,)
         db.execute("""UPDATE orchestration_v2_projection_threads SET provider_instance_id='omp', default_provider='omp',
             payload_json=json_set(payload_json, '$.providerInstanceId', 'omp', '$.modelSelection', json(?)) WHERE thread_id=?""", (omp, *thread))
         db.execute("UPDATE projection_threads SET model_selection_json=? WHERE thread_id=?", (omp, *thread))
@@ -236,9 +251,12 @@ say("===== the package")
 before, after = identity(old), identity(new)
 for key in sorted({*before, *after}):
     say("5954 " if before.get(key) == after.get(key) else "DIFF ", key, before.get(key), "" if before.get(key) == after.get(key) else f"-> {after.get(key)}")
-check("ids, names, helpers and links are 5954's", all(after.get(key) == value for key, value in before.items()))
+check("ids, names, helpers and links are 5954's", before == after)
 manifests = [packaged_manifest(app) for app in (old, new)]
 say("packaged name and productName:", [(m.get("name"), m.get("productName")) for m in manifests])
+check("exact package name", all(m["name"] == "t3code" and "productName" not in m for m in manifests))
+commit = must("git", "rev-parse", "--short=12", "HEAD").strip()
+check("expected version and commit", manifests[1]["version"] == version and manifests[1]["t3codeCommitHash"] == commit, commit)
 feeds = [str(f.relative_to(new)) for f in new.rglob("*app-update.yml")]
 check("the package has no update address", not feeds, feeds)
 accept = r"""machine=x86_64 bundle_id=net.coriou.txcode
@@ -253,6 +271,8 @@ for label, app in (("old", old), ("new", new)):
     path, _ = keychain(f"alone-{label}")
     sample(user / "statev2.sqlite")
     start(app)
+    if label == "new":
+        check("desktop updates disabled by default", page("window.desktopBridge.getUpdateState()")["status"] == "disabled")
     say("saves a connection:", wait(lambda: page(f"window.desktopBridge.setConnectionCatalog({json.dumps(json.dumps(CATALOG))})"), 60))
     names[label] = items(path)
     say("KEYCHAIN ITEM", label, names[label])
@@ -262,7 +282,7 @@ for label, app in (("old", old), ("new", new)):
     forget()
     for folder in decoys.values():
         shutil.rmtree(folder, ignore_errors=True)
-check("both use the same keychain item", names["old"] and names["old"] == names["new"], names)
+check("both use the same keychain item", names["old"] == names["new"] == [("t3code Safe Storage", "t3code Key")], names)
 
 say("===== 5954 makes the profile")
 path, password = keychain("shared")
@@ -295,8 +315,13 @@ say("schema", schema, "threads", len(old_threads), "messages", len(old_texts), "
 say("===== the new package opens it")
 start(new)
 picture("opened")
-attempt("the threads are listed", lambda: (len(shown := page("[...document.querySelectorAll('li[data-thread-item]')].map((r) => r.innerText)")) == len(old_threads)
-                                           and not json.loads((user / "server-runtime.json").read_text())["serverVersion"] == OLD, shown))
+def listed():
+    shown = page("[...document.querySelectorAll('li[data-thread-item]')].map(r => r.dataset.threadItem)")
+    return sorted(item.split(":", 1)[1] for item in shown) == sorted(old_threads), shown
+
+
+attempt("the threads are listed", listed)
+attempt("the expected server started", lambda: ((value := json.loads((user / "server-runtime.json").read_text())["serverVersion"]) == version, value))
 attempt("the sidebar logo says Tx", lambda: (page("!!document.querySelector('svg[aria-label=\"Tx\"]')"), ""))
 attempt("an old Oh My Pi thread opens with its text", lambda: (page("[...document.querySelectorAll('li[data-thread-item]')].find((r) => r.innerText.includes('Release launch check')).querySelector('a,button,[role=button]').click()") or
                                                  wait(lambda: page("document.body.innerText.includes('The release opens and shows this thread.')"), 40), ""))
@@ -334,6 +359,20 @@ picture("used")
 stop(new)
 
 
+if wrong == "right":
+    # Take the port immediately after exit. A collision must not prevent startup.
+    with socket.socket() as previous:
+        previous.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        previous.bind(("127.0.0.1", 3770))
+        previous.listen()
+        start(new)
+        attempt("a busy feed port does not prevent startup", listed)
+        stop(new)
+    start(new)
+    attempt("the feed takes over port 3770 after restart", feed)
+    stop(new)
+
+
 def same_threads():
     now, found, texts = threads()
     return now > schema and found == old_threads and texts == old_texts, f"schema {schema} -> {now}"
@@ -351,6 +390,6 @@ for name, folder in decoys.items():
 
 failed = {name for name, good in results.items() if not good}
 say(f"===== {wrong}: {len(results) - len(failed)} right, {len(failed)} wrong {sorted(failed)}")
-if missed := CATCHES - failed:
-    say("NOT CAUGHT", sorted(missed))
-sys.exit(bool(missed) if CATCHES else bool(failed))
+if failed != CATCHES:
+    say("NOT CAUGHT", sorted(CATCHES - failed), "UNEXPECTED", sorted(failed - CATCHES))
+    sys.exit(1)
