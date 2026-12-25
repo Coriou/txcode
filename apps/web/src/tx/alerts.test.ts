@@ -1,6 +1,6 @@
-import { assert, describe, it } from "vite-plus/test";
+import { assert, describe, it, vi } from "vite-plus/test";
 
-import { decideAlert, readChoices, writeChoices } from "./alerts";
+import { decideAlert, readChoices, saveChoice, systemAlert, writeChoices } from "./alerts";
 
 const focused = { focused: true, onScreen: false } as const;
 
@@ -35,5 +35,18 @@ describe("alert choices", () => {
       decideAlert(choices, { kind: "input", focused: true, onScreen: true }),
       "upstream",
     );
+  });
+
+  it("uses always even in a focused popout and sends just the changed setting", async () => {
+    const set = vi.fn();
+    vi.stubGlobal("Notification", { permission: "granted" });
+    vi.stubGlobal("txAlerts", { get: () => ({ notificationFocusRule: "always" }), set });
+    try {
+      assert.equal(systemAlert("input", "approval", false, "notifications", true), "show");
+      await saveChoice("input", false);
+      assert.deepEqual(set.mock.calls, [[{ notifyOnUserInputRequested: false }]]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

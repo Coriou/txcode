@@ -284,23 +284,23 @@ export function startThreadNotifications(
       );
     }
     const threadRef = { environmentId, threadId: thread.id };
-    // A thread watched in its own focused window needs no toast or OS notification.
-    if (isThreadPopoutFocused(threadRef)) return;
+    const focusedPopout = isThreadPopoutFocused(threadRef);
     const openThread = () =>
       void router.navigate({
         to: "/$environmentId/$threadId",
         params: resolveThreadOpenRoute(threadRef, thread, false),
       });
     const onScreen = isOnScreen(environmentId, thread) && !isThreadPoppedOut(threadRef);
-    const alert = systemAlert(kind, status, onScreen, mode);
-    if (
-      alert !== "show" &&
-      inAppNotificationsEnabled &&
-      document.visibilityState === "visible" &&
-      document.hasFocus() &&
-      // The main window has only a placeholder for a popped-out thread.
-      (!isOnScreen(environmentId, thread) || isThreadPoppedOut(threadRef))
-    ) {
+    const alert = systemAlert(kind, status, onScreen, mode, focusedPopout);
+    if (focusedPopout && alert !== "show") return;
+    const showToast = () => {
+      if (
+        !inAppNotificationsEnabled ||
+        document.visibilityState !== "visible" ||
+        !document.hasFocus() ||
+        onScreen
+      )
+        return false;
       const toastKey = threadKey({ environmentId, threadId: thread.id });
       const toastId: ToastId = toastManager.add({
         onRemove: (): void => forgetToast(toastKey, toastId),
@@ -332,8 +332,9 @@ export function startThreadNotifications(
         },
       });
       openToasts.set(toastKey, [...(openToasts.get(toastKey) ?? []), toastId]);
-      return;
-    }
+      return true;
+    };
+    if (alert !== "show" && showToast()) return;
     if (
       !hasDesktopNotifications(mode) ||
       alert === "hide" ||
@@ -353,6 +354,7 @@ export function startThreadNotifications(
         // Windows drops clicks after a toast moves into Notification Center.
         requireInteraction: kind === "completion" && windows,
       });
+      notification.addEventListener("error", showToast, { once: true });
       trackNotification(environmentId, thread, notification);
       notification.addEventListener("click", () => {
         notification.close();
@@ -363,7 +365,7 @@ export function startThreadNotifications(
         openThread();
       });
     } catch {
-      // Some browsers expose Notification but reject desktop presentation.
+      showToast();
     }
   };
 

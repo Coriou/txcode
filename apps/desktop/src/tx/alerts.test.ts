@@ -11,10 +11,10 @@ import { GET_ALERTS_CHANNEL, SET_ALERTS_CHANNEL } from "./alertsChannels.ts";
 
 const start = Effect.fnUntraced(function* (stateDir: string) {
   const path = yield* Path.Path;
-  const invoke = new Map<string, (raw: unknown) => Effect.Effect<unknown>>();
+  const invoke = new Map<string, (raw: unknown) => Effect.Effect<unknown, unknown>>();
   const sync = new Map<string, () => Effect.Effect<unknown>>();
   const context = yield* Effect.context<never>();
-  yield* installAlerts().pipe(
+  const writable = yield* installAlerts().pipe(
     Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
       stateDir,
       clientSettingsPath: path.join(stateDir, "client-settings.json"),
@@ -26,7 +26,7 @@ const start = Effect.fnUntraced(function* (stateDir: string) {
           Effect.contextWith((services) =>
             Effect.sync(() => {
               invoke.set(channel, (raw) =>
-                handler(raw).pipe(Effect.provideContext(services), Effect.orDie),
+                handler(raw).pipe(Effect.provideContext(services)),
               );
             }),
           ),
@@ -43,6 +43,7 @@ const start = Effect.fnUntraced(function* (stateDir: string) {
     Effect.provideContext(context),
   );
   return {
+    writable,
     get: sync.get(GET_ALERTS_CHANNEL)!(),
     set: (choices: unknown) => invoke.get(SET_ALERTS_CHANNEL)!(choices),
   };
@@ -77,6 +78,51 @@ it.layer(NodeServices.layer)("alert choices", (it) => {
       const stateDir = yield* fs.makeTempDirectoryScoped();
       assert.isNull(yield* (yield* start(stateDir)).get);
       assert.isFalse(yield* fs.exists(path.join(stateDir, ALERTS_FILE_NAME)));
+    }),
+  );
+  it.effect("imports commented documents and merges concurrent window edits", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      yield* fs.writeFileString(
+        path.join(dir, "client-settings.json"),
+        '\uFEFF{ /* old */ "settings": { "notifyOnFailure": false, }, }',
+      );
+      const app = yield* start(dir);
+      assert.isTrue(app.writable);
+      assert.deepEqual(yield* app.get, { notifyOnFailure: false });
+      yield* Effect.all(
+        [app.set({ notifyOnUserInputRequested: false }), app.set({ notificationFocusRule: "always" })],
+        { concurrency: 2 },
+      );
+      assert.deepEqual(yield* (yield* start(dir)).get, {
+        notifyOnFailure: false,
+        notifyOnUserInputRequested: false,
+        notificationFocusRule: "always",
+      });
+    }),
+  );
+
+  it.effect("preserves both originals on damage and blocks both saves", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      for (const [file, raw] of [
+        [ALERTS_FILE_NAME, "{}"],
+        [ALERTS_FILE_NAME, "{"],
+        [ALERTS_FILE_NAME, '{"notifyOnFailure":0}'],
+        ["client-settings.json", '{"settings":null}'],
+        ["client-settings.json", ""],
+      ] as const) {
+        const dir = yield* fs.makeTempDirectoryScoped();
+        const source = path.join(dir, file);
+        yield* fs.writeFileString(source, raw);
+        const app = yield* start(dir);
+        assert.isFalse(app.writable);
+        assert.isTrue(yield* Effect.isFailure(app.set({ notifyOnFailure: true })));
+        assert.equal(yield* fs.readFileString(source), raw);
+      }
     }),
   );
 });

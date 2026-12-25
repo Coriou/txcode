@@ -1,5 +1,5 @@
 import { useLocale } from "gt-react";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 import { SettingsRow } from "../components/settings/settingsLayout";
 import {
@@ -10,7 +10,7 @@ import {
   SelectValue,
 } from "../components/ui/select";
 import { Switch } from "../components/ui/switch";
-import { ALERT_KINDS, type AlertChoices, currentChoices, FOCUS_RULES, saveChoices } from "./alerts";
+import { ALERT_KINDS, currentChoices, FOCUS_RULES, saveChoice, subscribeChoices } from "./alerts";
 
 // Our own words: upstream's translations are looked up by its English text and cannot hold these.
 const ENGLISH = {
@@ -42,16 +42,11 @@ const FRENCH: typeof ENGLISH = {
 
 export function AlertSettings() {
   const words = useLocale().startsWith("fr") ? FRENCH : ENGLISH;
-  const [choices, setChoices] = useState(currentChoices);
+  const choices = useSyncExternalStore(subscribeChoices, currentChoices);
   const [failed, setFailed] = useState(false);
-  const change = (next: Partial<AlertChoices>) => {
-    const updated = { ...choices, ...next, focusedKinds: null };
-    setChoices(updated);
+  const change = (...args: Parameters<typeof saveChoice>) => {
     setFailed(false);
-    saveChoices(updated).catch(() => {
-      setChoices(currentChoices());
-      setFailed(true);
-    });
+    saveChoice(...args).catch(() => setFailed(true));
   };
 
   return (
@@ -64,9 +59,7 @@ export function AlertSettings() {
           control={
             <Switch
               checked={choices.kinds[kind]}
-              onCheckedChange={(checked) =>
-                change({ kinds: { ...choices.kinds, [kind]: checked } })
-              }
+              onCheckedChange={(checked) => change(kind, checked)}
               aria-label={words[kind]}
             />
           }
@@ -80,7 +73,7 @@ export function AlertSettings() {
             value={choices.focus}
             onValueChange={(value) => {
               const focus = FOCUS_RULES.find((rule) => rule === value);
-              if (focus) change({ focus });
+              if (focus) change("focus", focus);
             }}
           >
             <SelectTrigger size="sm" className="w-full sm:w-56" aria-label={words.focus}>

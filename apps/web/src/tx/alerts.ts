@@ -39,7 +39,7 @@ const FOCUSED_KINDS: Record<string, AlertKind> = {
 export function readChoices(saved: unknown): AlertChoices {
   if (typeof saved !== "object" || saved === null) return NOTHING_CHOSEN;
   const raw = saved as Record<string, unknown>;
-  if (!Object.values(KEYS).some((key) => key in raw) && !("notificationFocusRule" in raw)) {
+  if (!Object.values(KEYS).some((key) => key in raw) && !("notificationFocusRule" in raw) && !("notificationForegroundKinds" in raw)) {
     return NOTHING_CHOSEN;
   }
   const foreground = raw.notificationForegroundKinds;
@@ -81,33 +81,67 @@ const bridge = () =>
   ).txAlerts;
 
 function readStorage(key: string): unknown {
+  const raw = localStorage.getItem(key);
+  if (raw === null) return null;
+  const value: unknown = JSON.parse(raw);
+  if (!value || typeof value !== "object") throw new Error("Unreadable alert choices");
+  return "settings" in value ? value.settings : value;
+}
+
+// Take the older choices before upstream's first browser save. Keep damaged data for recovery.
+let blocked = false;
+if (!bridge()) {
   try {
-    return JSON.parse(localStorage.getItem(key) ?? "null");
-  } catch {
-    return null;
-  }
-}
-
-// In a browser the older choices sit among upstream's settings too; take them before its first save.
-if (!bridge() && readStorage(STORAGE_KEY) === null) {
-  const old = readChoices(readStorage("t3code:client-settings:v1"));
-  if (old !== NOTHING_CHOSEN) {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(writeChoices(old)));
-    } catch {
-      // Storage is full or blocked: upstream's behaviour applies.
+    if (readStorage(STORAGE_KEY) === null) {
+      const old = readChoices(readStorage("t3code:client-settings:v1"));
+      if (old !== NOTHING_CHOSEN) localStorage.setItem(STORAGE_KEY, JSON.stringify(writeChoices(old)));
     }
+  } catch {
+    blocked = true;
   }
 }
 
-export const currentChoices = (): AlertChoices =>
-  readChoices(bridge()?.get() ?? readStorage(STORAGE_KEY));
-
-export async function saveChoices(choices: AlertChoices): Promise<void> {
-  const saved = writeChoices(choices);
+// React needs the same snapshot object while the persisted choices are unchanged.
+let snapshot = NOTHING_CHOSEN;
+export function currentChoices(): AlertChoices {
   const desktop = bridge();
-  if (desktop) await desktop.set(saved);
-  else localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+  try {
+    const next = readChoices(desktop ? desktop.get() : readStorage(STORAGE_KEY));
+    if (JSON.stringify(next) !== JSON.stringify(snapshot)) snapshot = next;
+    return snapshot;
+  } catch {
+    return NOTHING_CHOSEN;
+  }
+}
+
+export function subscribeChoices(update: () => void) {
+  const channel = new BroadcastChannel(STORAGE_KEY);
+  channel.onmessage = update;
+  return () => channel.close();
+}
+
+export async function saveChoice(key: AlertKind | "focus", value: boolean | FocusRule) {
+  const patch =
+    key === "focus"
+      ? { notificationFocusRule: value, notificationForegroundKinds: null }
+      : { [KEYS[key]]: value };
+  const desktop = bridge();
+  if (desktop) await desktop.set(patch);
+  else {
+    await navigator.locks.request(STORAGE_KEY, () => {
+      const saved = readStorage(STORAGE_KEY);
+      if (blocked || (saved !== null && readChoices(saved) === NOTHING_CHOSEN)) {
+        throw new Error("Unreadable alert choices");
+      }
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ ...(saved ?? writeChoices(NOTHING_CHOSEN)), ...patch }),
+      );
+    });
+  }
+  const channel = new BroadcastChannel(STORAGE_KEY);
+  channel.postMessage(null);
+  channel.close();
 }
 
 /** "show" and "hide" are ours; "upstream" leaves the usual rule: only while no window is focused. */
@@ -127,6 +161,7 @@ export function systemAlert(
   status: string,
   onScreen: boolean,
   mode: ClientSettings["notificationMode"],
+  focusedPopout = false,
 ): "show" | "hide" | "upstream" {
   // Without the means to show one, upstream's toast must still appear.
   if (
@@ -144,7 +179,7 @@ export function systemAlert(
           : status === "failed" || status === "limited"
             ? "failed"
             : "input",
-    focused: document.visibilityState === "visible" && document.hasFocus(),
-    onScreen,
+    focused: focusedPopout || (document.visibilityState === "visible" && document.hasFocus()),
+    onScreen: focusedPopout || onScreen,
   });
 }
