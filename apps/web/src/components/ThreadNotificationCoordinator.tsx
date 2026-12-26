@@ -22,8 +22,8 @@ import {
   ShieldQuestionIcon,
 } from "lucide-react";
 
-import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { systemAlert } from "../tx/alerts";
+import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { resolveThreadOpenRoute } from "../lib/sideChatPane";
 import { isWindowsPlatform } from "../lib/utils";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
@@ -246,7 +246,7 @@ export function startThreadNotifications(
 
   const present = (
     environmentId: EnvironmentId,
-    state: NotificationState,
+    state: NotificationState & { toastOnly?: boolean },
     kind: ThreadNotificationKind,
     m: MessageResolver,
   ) => {
@@ -258,7 +258,8 @@ export function startThreadNotifications(
         .has(threadKey({ environmentId, threadId: thread.id }))
     )
       return;
-    const { notificationMode, notificationsOnlyWhenNeeded } = getClientSettings();
+    const { notificationMode, inAppNotificationsEnabled, notificationsOnlyWhenNeeded } =
+      getClientSettings();
     // Only when needed quiets sounds and system notifications for finished turns; toasts are their own setting.
     const mode =
       kind === "completion" &&
@@ -277,30 +278,39 @@ export function startThreadNotifications(
               : status === "request"
                 ? m(msg("Guest request"))
                 : m(msg("Input needed"));
-    if (hasNotificationSound(mode)) {
+    const ref = { environmentId, threadId: thread.id };
+    const alert = state.toastOnly
+      ? "hide"
+      : systemAlert(
+          kind,
+          status,
+          isOnScreen(environmentId, thread) && !isThreadPoppedOut(ref),
+          mode,
+          isThreadPopoutFocused(ref),
+        );
+    const fallback = (): void =>
+      present(environmentId, { ...state, toastOnly: true }, kind, m);
+    if (!state.toastOnly && hasNotificationSound(mode)) {
       void playNotificationSound(kind, () =>
         hasNotificationSound(getClientSettings().notificationMode),
       );
     }
     const threadRef = { environmentId, threadId: thread.id };
-    const focusedPopout = isThreadPopoutFocused(threadRef);
+    // A thread watched in its own focused window needs no toast or OS notification.
+    if (alert !== "show" && isThreadPopoutFocused(threadRef)) return;
     const openThread = () =>
       void router.navigate({
         to: "/$environmentId/$threadId",
         params: resolveThreadOpenRoute(threadRef, thread, false),
       });
-    const onScreen = isOnScreen(environmentId, thread) && !isThreadPoppedOut(threadRef);
-    const alert = systemAlert(kind, status, onScreen, mode, focusedPopout);
-    if (focusedPopout && alert !== "show") return;
-    const showToast = () => {
-      if (
-        !getClientSettings().inAppNotificationsEnabled ||
-        document.visibilityState !== "visible" ||
-        !document.hasFocus() ||
-        isThreadPopoutFocused(threadRef) ||
-        (isOnScreen(environmentId, thread) && !isThreadPoppedOut(threadRef))
-      )
-        return false;
+    if (
+      inAppNotificationsEnabled &&
+      alert !== "show" &&
+      document.visibilityState === "visible" &&
+      document.hasFocus() &&
+      // The main window has only a placeholder for a popped-out thread.
+      (!isOnScreen(environmentId, thread) || isThreadPoppedOut(threadRef))
+    ) {
       const toastKey = threadKey({ environmentId, threadId: thread.id });
       const toastId: ToastId = toastManager.add({
         onRemove: (): void => forgetToast(toastKey, toastId),
@@ -332,9 +342,8 @@ export function startThreadNotifications(
         },
       });
       openToasts.set(toastKey, [...(openToasts.get(toastKey) ?? []), toastId]);
-      return true;
-    };
-    if (alert !== "show" && showToast()) return;
+      return;
+    }
     if (
       !hasDesktopNotifications(mode) ||
       alert === "hide" ||
@@ -354,15 +363,11 @@ export function startThreadNotifications(
         // Windows drops clicks after a toast moves into Notification Center.
         requireInteraction: kind === "completion" && windows,
       });
-      notification.addEventListener(
-        "error",
-        () => {
-          if (pending.get(tag)?.notification !== notification) return;
-          forgetNotification(tag, notification);
-          showToast();
-        },
-        { once: true },
-      );
+      notification.addEventListener("error", () => {
+        if (pending.get(tag)?.notification !== notification) return;
+        forgetNotification(tag, notification);
+        fallback();
+      });
       trackNotification(environmentId, thread, notification);
       notification.addEventListener("click", () => {
         notification.close();
@@ -373,7 +378,7 @@ export function startThreadNotifications(
         openThread();
       });
     } catch {
-      showToast();
+      fallback();
     }
   };
 
