@@ -118,6 +118,16 @@ def run_case(root, fault):
 
 
 def cases(root):
+    for mode in [0o000, 0o200, 0o300, 0o700, None]:
+        a, b = root / str(mode), root / "other" / str(mode)
+        a.mkdir()
+        b.parent.mkdir(exist_ok=True)
+        b.mkdir(mode=mode) if mode is not None else b.touch(mode=0)
+        try:
+            m.exchange(a, b)
+            print("exchange", mode, "ok")
+        except OSError as e:
+            print("exchange", mode, e)
     work, plan = fixture(root / "checks")
     assert m.route(plan) == "full"
     plan["compatible"] = dict(pair=m.digest([plan["old"], plan["new"]]), writesReviewed=True,

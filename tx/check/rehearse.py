@@ -107,7 +107,7 @@ def plan(name, before, after, image):
 
 def exercise():
     global login, password, keys, history, chain, fingerprint
-    with signer("sample") as (chain, fingerprint, unlock), temporary_chain("login") as (login, password):
+    with signer("sample") as (chain, fingerprint, unlock), temporary_chain("session-fixture") as (login, password):
         keys = {cdhash(app)}
         legacy["legacyCDHash"] = cdhash(app)
         private("security", "add-generic-password", "-A", "-s", "t3code Safe Storage", "-a", "t3code Key",

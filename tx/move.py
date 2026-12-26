@@ -219,7 +219,7 @@ def peer(vault, ticket, operation):
         need(origin.readline(10) == b"prove\n", "unconfirmed stream")
         scratch = path / "proof"
         scratch.mkdir()
-        need(signature == transfer(layout, archive, scratch), "restore mismatch")
+        need(signature == transfer(layout, archive, scratch) == transfer(layout, scratch, None), "restore mismatch")
         events = inspect(scratch / "data", history, proof=True)
         out.write(encode(events))
         out.flush()
@@ -261,13 +261,14 @@ def quiet(paths):
 def quit_app(app):
     script = """ObjC.import('AppKit')
     function run(argv) {
-      const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier('net.coriou.txcode')
+      const running = () => $.NSRunningApplication.runningApplicationsWithBundleIdentifier('net.coriou.txcode')
+      const apps = running()
       if (!apps.count) return
       const app = apps.objectAtIndex(0)
       if (apps.count !== 1 || ObjC.unwrap(app.bundleURL.path) !== argv[0] || !app.terminate)
         throw Error('Cannot safely quit')
-      for (let i=0; i<60 && !app.terminated; ++i) delay(1)
-      if (!app.terminated) throw Error('Still running')
+      for (let i=0; i<60 && running().count; ++i) delay(1)
+      if (running().count) throw Error('Still running')
     }"""
     sp.run(["osascript", "-l", "JavaScript", "-", app], input=script, text=True, check=True, timeout=70)
 
@@ -385,7 +386,7 @@ class Move:
         slot = self.work / name
         slot.mkdir()
         for key in self.live:
-            (slot / key).mkdir(mode=0)
+            (slot / key).mkdir(mode=0o200)  # allow the parent change, deny traversal
         self.mark("closing " + name)
         quit_app(self.live[APP])
         quiet(self.live.values())
@@ -396,12 +397,12 @@ class Move:
         for key, path in self.live.items():
             exchange(path, slot / key)
             if key == APP:
-                (slot / key).chmod(0)
+                (slot / key).chmod(0o200)
         return slot
 
     def blocked(self):
         for key, path in self.live.items():
-            need(path.stat().st_ino == self.state["guards"][key] and not stat.S_IMODE(path.stat().st_mode),
+            need(path.stat().st_ino == self.state["guards"][key] and stat.S_IMODE(path.stat().st_mode) == 0o200,
                  "maintenance lock changed")
 
     def snapshot(self, slot):
@@ -482,7 +483,7 @@ class Move:
         try:
             self.verify_app(app, which)
         finally:
-            app.chmod(0)
+            app.chmod(0o200)
         if which == "new":
             need(digest(self.snapshot(data)) == self.state["before"], "changed before release")
         self.mark("releasing " + which, data=data.name, bundle=str(app))
