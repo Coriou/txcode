@@ -166,3 +166,28 @@ for (const version of [undefined, 1]) {
     }
   });
 }
+
+it("still saves both settings when an old alert is malformed", async () => {
+  const { currentChoices, saveChoice } = await import("../tx/alerts");
+  const { createLocalApi } = await import("../localApi");
+  const { getClientSettings, setClientSettings } = createLocalApi().persistence;
+  const key = "t3code:client-settings:v1";
+  const copy = "txcode:before-alerts:v1";
+  const alerts = "txcode:alerts:v1";
+  const old = '{"notifyOnFailure":"false","wordWrap":false}';
+  localStorage.removeItem(copy);
+  localStorage.removeItem(alerts);
+  localStorage.setItem(key, old);
+  try {
+    const [settings] = await Promise.all([getClientSettings(), getClientSettings()]);
+    expect(settings?.wordWrap).toBe(false);
+    expect(currentChoices().problem).toBe(copy);
+    await setClientSettings({...settings!, wordWrap:true});
+    await saveChoice("failed", false);
+    expect((await getClientSettings())?.wordWrap).toBe(true);
+    expect(currentChoices().kinds.failed).toBe(false);
+    expect(localStorage.getItem(copy)).toBe(old);
+  } finally {
+    for (const name of [key, copy, alerts]) localStorage.removeItem(name);
+  }
+});

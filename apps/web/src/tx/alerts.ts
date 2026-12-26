@@ -31,8 +31,8 @@ const BACKUP = "txcode:before-alerts:v1";
 
 // Called before the first read or write, while upstream's parser has not dropped old fields.
 export function importAlerts(key: string) {
+  const old = localStorage.getItem(key) ?? localStorage.getItem(STORAGE_KEY) ?? "{}";
   if (localStorage.getItem(BACKUP) !== null) return;
-  const old = localStorage.getItem(key) ?? "{}";
   localStorage.setItem(BACKUP, old);
   if (localStorage.getItem(BACKUP) !== old) throw new Error(BACKUP);
   if (localStorage.getItem(STORAGE_KEY) !== null) return;

@@ -5,7 +5,12 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import { Choices, defaults, migrate, readChoices } from "../../../../packages/shared/src/txAlerts.ts";
+import {
+  Choices,
+  defaults,
+  migrate,
+  readChoices,
+} from "../../../../packages/shared/src/txAlerts.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import { GET_ALERTS_CHANNEL, SET_ALERTS_CHANNEL } from "./alertsChannels.ts";
@@ -25,28 +30,31 @@ export const installAlerts = Effect.fn("desktop.tx.installAlerts")(function* () 
     writeFileStringAtomically({ filePath, contents: JSON.stringify(choices) });
 
   // Publish a complete copy exclusively, before exposing either writer to a window.
-  const stored = yield* fs.exists(filePath);
-  let current = stored ? readChoices(yield* fs.readFileString(filePath)) : null;
-  if (!(yield* fs.exists(backup))) {
-    const old = (yield* fs.exists(clientSettingsPath))
-      ? yield* fs.readFileString(clientSettingsPath)
-      : null;
-    if (old !== null) {
-      const temp = yield* fs.makeTempFileScoped({ directory: stateDir });
-      yield* writeFileStringAtomically({ filePath: temp, contents: old });
-      yield* fs.link(temp, backup);
-      if (!stored) {
-        const imported = migrate(old);
-        current = imported?.choices ?? null;
-        if (imported?.settings)
-          yield* writeFileStringAtomically({
-            filePath: clientSettingsPath,
-            contents: imported.settings,
-          });
-        if (current) yield* save(current);
+  let current = yield* Effect.scoped(
+    Effect.gen(function* () {
+      const stored = yield* fs.exists(filePath);
+      if (!(yield* fs.exists(backup))) {
+        const source = (yield* fs.exists(clientSettingsPath)) ? clientSettingsPath : filePath;
+        if (!stored && source === filePath) return defaults;
+        const temp = yield* fs.makeTempFileScoped({ directory: stateDir });
+        yield* fs.copyFile(source, temp);
+        yield* fs.chmod(temp, 0o600);
+        yield* fs.link(temp, backup);
+        if (!stored) {
+          const imported = migrate(yield* fs.readFileString(backup));
+          if (!imported) return null;
+          if (imported.settings)
+            yield* writeFileStringAtomically({
+              filePath: clientSettingsPath,
+              contents: imported.settings,
+            });
+          yield* save(imported.choices);
+          return imported.choices;
+        }
       }
-    } else if (!stored) current = defaults;
-  }
+      return stored ? readChoices(yield* fs.readFileString(filePath)) : null;
+    }),
+  );
   yield* ipc.handleSync({
     channel: GET_ALERTS_CHANNEL,
     handler: () => Effect.sync(() => current ?? backup),

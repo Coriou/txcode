@@ -30,7 +30,7 @@ describe("alert choices", () => {
       notifyOnUserInputRequested: true,
       notificationFocusRule: "always",
       notificationForegroundKinds: ["turn-failed"],
-    };
+    } as const;
     const choices = snapshot(saved);
     assert.deepEqual(readChoices(JSON.stringify(saved)), saved);
     assert.equal(decideAlert(choices, { kind: "completed", ...focused }), "hide");

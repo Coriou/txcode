@@ -10,13 +10,7 @@ import {
   SelectValue,
 } from "../components/ui/select";
 import { Switch } from "../components/ui/switch";
-import {
-  ALERT_KINDS,
-  currentChoices,
-  FOCUS_RULES,
-  saveChoice,
-  subscribeChoices,
-} from "./alerts";
+import { ALERT_KINDS, currentChoices, FOCUS_RULES, saveChoice, subscribeChoices } from "./alerts";
 
 // Our own words: upstream's translations are looked up by its English text and cannot hold these.
 const ENGLISH = {

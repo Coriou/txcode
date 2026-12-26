@@ -290,6 +290,7 @@ path, password = keychain("shared")
 share(path, password, service, account, old, new)
 sample(user / "statev2.sqlite")
 sample(decoys[".t3"] / "userdata/statev2.sqlite")
+(decoys[".t3"] / "userdata/settings.json").write_text('{"defaultTheme":"example"}')
 for folder in (decoys["t3code-v2"], decoys["T3 Code (Alpha)"]):
     folder.mkdir()
     (folder / "Preferences").write_text('{"decoy":true}')

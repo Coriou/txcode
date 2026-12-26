@@ -42,6 +42,8 @@ export const change = [
   { file: `${server}/cloud/bootService.ts`, find: "status t3code.service", count: 1, put: "status txcode.service", why: "The command shown must name our service" },
   { file: `${server}/cli/update.ts`, find: '"/t3code.service"', count: 1, put: '"/txcode.service"', why: "How it recognises its own service" },
 
+  // Serialize the first import across tabs where Web Locks are available.
+  { file: "apps/web/src/localApi.ts", find: "return readBrowserClientSettings();", count: 1, put: 'return navigator.locks ? navigator.locks.request("txcode:alerts:v1", readBrowserClientSettings) : readBrowserClientSettings();', why: "One browser import at a time" },
   // Check legacy browser choices before upstream can discard them.
   { file: "apps/web/src/clientPersistenceStorage.ts", find: 'import { getLocalStorageItem,', count: 1, put: 'import { importAlerts } from "./tx/alerts";\nimport { getLocalStorageItem,', why: "Browser alert import" },
   ...["return getLocalStorageItem", "setLocalStorageItem"].map((call) => ({
