@@ -37,6 +37,7 @@ if __name__ == "__main__":
         checksum = hashlib.file_digest(f, "sha256").hexdigest()
     row = record(git("rev-parse", "HEAD").decode().strip(), git("rev-parse", "HEAD^{tree}").decode().strip(),
                  sys.argv[2], checksum, built=True)
+    row["object"] = git("cat-file", "commit", "HEAD").decode()
     data = (json.dumps(row, sort_keys=True) + "\n").encode()
     image.with_suffix(".json").write_bytes(data)
     print("Record SHA-256", hashlib.sha256(data).hexdigest(), "DMG SHA-256", checksum)

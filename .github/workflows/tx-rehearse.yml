@@ -32,6 +32,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          gh run download 51873853615 -R "$GITHUB_REPOSITORY" -n fork-patch -D "$RUNNER_TEMP/a"
+          gh run download 51876362530 -R "$GITHUB_REPOSITORY" -n fork-patch -D "$RUNNER_TEMP/b"
           gh run download 51873853615 -R "$GITHUB_REPOSITORY" -n intel-0.1.18-nightly.20261226.6805 -D "$RUNNER_TEMP/a"
           gh run download 51876362530 -R "$GITHUB_REPOSITORY" -n intel-0.1.18-nightly.20261226.6805 -D "$RUNNER_TEMP/b"
       - name: Exercise both routes with two disposable profiles

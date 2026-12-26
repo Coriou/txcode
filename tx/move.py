@@ -269,7 +269,7 @@ def quiet(paths):
     need("net.coriou.txcode.service" not in sp.check_output(["launchctl", "list"], text=True, timeout=10),
          "unload service first")
     for path in paths:
-        job = sp.run(["/usr/sbin/lsof", "-nP", "+D", path], capture_output=True, timeout=30)
+        job = sp.run(["/usr/sbin/lsof", "-nP", "-p", f"^{os.getpid()}", "+D", path], capture_output=True, timeout=30)
         need(job.returncode == 1 and not (job.stdout or job.stderr), "open handles or uncertain scan")
 
 
@@ -345,6 +345,9 @@ def route(plan):
         for key in ("tree", "commit", "dmg", "sources"):
             need(re.fullmatch("[0-9a-f]{40}" if key in ("tree", "commit") else "[0-9a-f]{64}", row[key]),
                  "missing build evidence")
+        raw = row["object"].encode()
+        need(raw.startswith(f"tree {row['tree']}\n".encode()) and
+             hashlib.sha1(f"commit {len(raw)}\0".encode() + raw).hexdigest() == row["commit"], "wrong tree or commit")
         for i, (number, name) in enumerate(row["history"], 1):
             need(number == i and name, "incomplete manifest")
     n = len(old["history"])
@@ -509,7 +512,7 @@ class Move:
         finally:
             app.chmod(0o200)
         if which == "new":
-            need(digest(self.snapshot(data)) == self.state["before"], "changed before release")
+            need(digest(self.snapshot(data)) == self.state["before"], "changed after backup")
         self.mark("releasing " + which, data=data.name, bundle=str(app))
         for key in ROOTS:
             exchange(self.live[key], data / key)
@@ -536,7 +539,6 @@ class Move:
             self.mark("saved", before=before, receipt=receipt, events=events)
         elif step == "swap":
             need(phase == "saved", "no verified backup")
-            need(digest(self.snapshot(self.work / "original")) == state["before"], "changed after backup")
             self.release(self.work / "original", self.work / APP, "new")
         elif step == "verify":
             need(phase in ("possible migration", "returned"), "no completed swap")

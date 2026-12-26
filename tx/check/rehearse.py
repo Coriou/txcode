@@ -21,6 +21,20 @@ temp = work.parent
 vault = work / "vault"
 vault.mkdir(mode=0o700)
 m.connect = local_peer
+real_quiet = m.quiet
+
+
+def diagnostic(paths):
+    try:
+        real_quiet(paths)
+    except ValueError:
+        for folder in paths:
+            scan = run("/usr/sbin/lsof", "-nP", "+D", folder)
+            print("handle check", folder.name, scan.returncode, scan.stdout[:400], scan.stderr[:400])
+        raise
+
+
+m.quiet = diagnostic
 m.FLOOR = 0  # disposable runner only
 v = "0.1.18-nightly.20261226.6805"
 a_image, b_image = [next((temp / label).glob("*.dmg")) for label in ("a", "b")]
@@ -30,6 +44,11 @@ a = record("c03694e2cce3aa26ab1d35ed5e04ca67ed4360e1", "e1779824b836017ee226d594
            "ee5e2ad91ea3952d2554b4ed399284f1d81ef9dd7243d563cb1ddf1785550600")
 b = record("1eb4b725c678b2844c999bbce4da00c483590e99", "aca414d13461bf88fbd6a4d2aa50e5246f7fb1d8", v,
            "c020716853c677d96ef6784f96deb188e5cf2ee323d7f5bafdf918b18a2e6955")
+
+
+legacy["object"] = subprocess.check_output(["git", "cat-file", "commit", old_sha]).decode()
+for item, label in ((a, "a"), (b, "b")):
+    item["object"] = (temp / label / "trial.commit").read_bytes().decode()
 
 
 def cdhash(path):
@@ -52,7 +71,7 @@ def execute(folder, action, confirm=False):
 def send(self, slot, history):
     r, w = io()
     t = time.monotonic()
-    count = sum(x or 0 for x in m.sizes(self.snapshot(slot)).values())
+    count = sum(x or 0 for x in m.sizes(m.inventory({k: slot / k for k in m.ROOTS})).values())
     answer = original_send(self, slot, history)
     read, written = io()
     elapsed = time.monotonic() - t

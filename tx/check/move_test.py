@@ -1,4 +1,7 @@
 """Intel runner fixture. Real file exchanges, transport process, SQLite and crash boundaries."""
+import hashlib
+import io
+import errno
 import json
 import os
 from pathlib import Path
@@ -32,6 +35,9 @@ def fixture(root):
     history = [[i, "sample"] for i in range(1, 134)]
     old = dict(commit="0"*40, tree="1"*40, history=history, dmg="3"*64, sources="2"*64, version="1.5954")
     new = dict(old, commit="1"*40, version="1.6805")
+    for build in (old, new):
+        raw = f"tree {build['tree']}\n\n{build['version']}\n"
+        build.update(object=raw, commit=hashlib.sha1(f"commit {len(raw)}\0{raw}".encode()).hexdigest())
     plan = dict(app=str(app), old=old, new=new, vault=str(vault), knownHosts=str(work / "host"), host="fixture.invalid", readerReviewed=True,
                 encryptedVault=True, maintenanceApproved=True)
     (work / "host").write_text("fixture")
@@ -74,9 +80,25 @@ def run_case(root, fault):
         m.check_image = lambda p: os.kill(os.getpid(), signal.SIGKILL)
         step("check")
     if fault == "cut":
+        class Interrupted:
+            def __init__(self, stream):
+                self.stream = stream
+                self.sent = 0
+
+            def write(self, data):
+                self.sent += 1
+                if self.sent == 2:
+                    self.stream.write(data[:max(1, len(data)//2)])
+                    self.stream.close()
+                    raise BrokenPipeError("transfer cut")
+                return self.stream.write(data)
+
+            def close(self):
+                self.stream.close()
+
         def cut(*args):
             peer = local_peer(*args)
-            peer.stdin.close()
+            peer.stdin = Interrupted(peer.stdin)
             return peer
         m.connect = cut
     if fault == "change":
@@ -120,7 +142,15 @@ def run_case(root, fault):
 
 def cases(root):
     work, plan = fixture(root / "checks")
+    denied = sp.run([sys.executable, "-IB", m.__file__, "backup", work, "--approve", "wrong"],
+                    env=dict(os.environ, HOME=str(work.parent)), capture_output=True, text=True, timeout=15)
+    assert denied.returncode and "approve the exact reviewed plan" in denied.stderr and not (work / "state.json").exists(), denied.stderr
     assert m.route(plan) == "full"
+    try:
+        m.route(dict(plan, new=dict(plan["new"], tree="2"*40)))
+        raise AssertionError("wrong tree")
+    except ValueError as e:
+        assert str(e) == "wrong tree or commit"
     plan["compatible"] = dict(pair=m.digest([plan["old"], plan["new"]]), writesReviewed=True,
                               bothProfilesRoundTrip=True, acceptedRecovery="2026-01-01")
     assert m.route(plan) == "short"
@@ -186,10 +216,15 @@ os._exit(0)
         print("trial", fault, "exit", job.returncode, "state", actual, flush=True)
         try:
             assert actual == phase, job.stderr
+            if fault in ("cut", "change"):
+                assert not list((target / "vault").glob("*/complete"))
+            if fault in ("corrupt", "recovery incomplete", "changed later", "change", "disk", "cut"):
+                for entry in ("Tx Code.app", ".txcode/userdata", "Library/Application Support/txcode-v2"):
+                    assert not os.access(target / entry, os.X_OK)
             if fault in ("normal", "undo"):
                 assert job.returncode == 0, job.stderr
             elif fault in ("cut", "change", "disk", "changed later", "corrupt"):
-                expected = {"cut": "closed file", "change": "source changed", "disk": "vault full",
+                expected = {"cut": "transfer cut", "change": "source changed", "disk": "vault full",
                             "changed later": "changed after backup", "corrupt": "restore interrupted"}[fault]
                 assert job.returncode and expected in job.stderr, job.stderr
             else:
@@ -214,5 +249,17 @@ if __name__ == "__main__":
                 vault.mkdir(mode=0o700)
                 os.environ["SMALL_VAULT"] = str(vault)
                 cases(root)
+                # Exercise a mid-write ENOSPC separately from the free-space preflight.
+                with (vault / "fill").open("wb") as stream:
+                    for _ in range(50):
+                        if m.shutil.disk_usage(vault).free < 2_000_000:
+                            break
+                        stream.write(b"x" * 1_000_000)
+                try:
+                    m.transfer({"data": None, "data/payload": 4_000_000}, io.BytesIO(b"x" * 4_000_000), vault)
+                    raise AssertionError("test volume did not fill")
+                except OSError as e:
+                    assert e.errno == errno.ENOSPC, e
+                    print("out of space during transfer, no completion")
             finally:
                 sp.run(["hdiutil", "detach", mount], check=True)
