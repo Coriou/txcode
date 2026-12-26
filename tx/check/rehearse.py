@@ -1,5 +1,6 @@
 """Disposable Intel runner only. Reuse the package fixture and signing key setup."""
 from pathlib import Path
+import gc
 import os
 import sys
 import subprocess
@@ -15,7 +16,7 @@ from record import record
 
 sys.argv[1:] = ["unused", "unused", "right"]
 exec((here / "package.py").read_text().split("old, new = install")[0])
-app = install(old_dmg, "installed").resolve()
+old = app = install(old_dmg, "installed").resolve()
 temp = work.parent
 vault = work / "vault"
 vault.mkdir(mode=0o700)
@@ -40,6 +41,7 @@ def io():
 
 
 def execute(folder, action, confirm=False):
+    gc.collect()
     task = m.Move(folder)
     t = time.monotonic()
     task.run(action, task.state["plan"], confirm)
@@ -91,6 +93,7 @@ def view(expected, alerts):
 def close():
     m.quit_app(app)
     assert wait(lambda: not processes(), 40)
+    gc.collect()
 
 
 def plan(name, before, after, image):

@@ -80,7 +80,7 @@ def run_case(root, fault):
         m.connect = cut
     if fault == "change":
         def changed(*args):
-            (work / "original/desktop/draft").write_text("changed")
+            (work / "original/desktop/draft").write_text("edited")
             return local_peer(*args)
         m.connect = changed
     if fault == "disk":
@@ -99,7 +99,7 @@ def run_case(root, fault):
         m.exchange = half
     step("backup")
     if fault == "changed later":
-        (work / "original/desktop/draft").write_text("changed")
+        (work / "original/desktop/draft").write_text("edited")
     if fault == "undo":
         step("back")
         assert (root / m.APP / "build").read_text() == "old"
@@ -118,16 +118,6 @@ def run_case(root, fault):
 
 
 def cases(root):
-    for mode in [0o000, 0o200, 0o300, 0o700, None]:
-        a, b = root / str(mode), root / "other" / str(mode)
-        a.mkdir()
-        b.parent.mkdir(exist_ok=True)
-        b.mkdir(mode=mode) if mode is not None else b.touch(mode=0)
-        try:
-            m.exchange(a, b)
-            print("exchange", mode, "ok")
-        except OSError as e:
-            print("exchange", mode, e)
     work, plan = fixture(root / "checks")
     assert m.route(plan) == "full"
     plan["compatible"] = dict(pair=m.digest([plan["old"], plan["new"]]), writesReviewed=True,
@@ -158,6 +148,28 @@ def cases(root):
         raise AssertionError("pending schedule")
     except ValueError as e:
         assert str(e) == "pending work"
+    for corrupt in [False, True]:
+        wal_home, row = fixture(root / ("stale" if corrupt else "matching"))
+        target = wal_home.parent / ".txcode/userdata"
+        sp.run([sys.executable, "-IB", "-c", """
+import os, sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("PRAGMA journal_mode=WAL")
+db.execute("INSERT INTO orchestration_events VALUES(2, 'from-wal')")
+db.commit()
+os._exit(0)
+""", target / m.DB], check=True)
+        if corrupt:
+            with (target / (m.DB + "-wal")).open("r+b") as f:
+                f.seek(16)
+                f.write(b"bad-salt")
+        try:
+            events = m.inspect(target, row["old"]["history"], proof=True)
+            assert not corrupt and events == m.digest([["from-wal"], ["sample"]])
+        except ValueError as e:
+            assert corrupt and "stale" in str(e), e
+        print("WAL proof", "stale refused" if corrupt else "recent event recovered")
+    failures = []
     for fault, phase in [
         ("check", None), ("staging", "staging"), ("half", "blocking original"),
         ("cut", "sending original"), ("change", "sending original"), ("disk", "sending original"),
@@ -171,15 +183,20 @@ def cases(root):
         journal = target / "move/state.json"
         actual = json.loads(journal.read_text())["phase"] if journal.exists() else None
         print("trial", fault, "exit", job.returncode, "state", actual, flush=True)
-        assert actual == phase, job.stderr
-        if fault in ("normal", "undo"):
-            assert job.returncode == 0, job.stderr
-        elif fault in ("cut", "change", "disk", "changed later", "corrupt"):
-            expected = {"cut": "closed file", "change": "source changed", "disk": "vault full",
-                        "changed later": "changed after backup", "corrupt": "restore interrupted"}[fault]
-            assert job.returncode and expected in job.stderr, job.stderr
-        else:
-            assert job.returncode == -signal.SIGKILL, job.stderr
+        try:
+            assert actual == phase, job.stderr
+            if fault in ("normal", "undo"):
+                assert job.returncode == 0, job.stderr
+            elif fault in ("cut", "change", "disk", "changed later", "corrupt"):
+                expected = {"cut": "closed file", "change": "source changed", "disk": "vault full",
+                            "changed later": "changed after backup", "corrupt": "restore interrupted"}[fault]
+                assert job.returncode and expected in job.stderr, job.stderr
+            else:
+                assert job.returncode == -signal.SIGKILL, job.stderr
+        except AssertionError as error:
+            print(fault, error)
+            failures.append(fault)
+    assert not failures, failures
 
 
 if __name__ == "__main__":
@@ -190,7 +207,7 @@ if __name__ == "__main__":
             root = Path(tmp).resolve()
             mount, disk = root / "small", root / "test.dmg"
             sp.run(["hdiutil", "create", "-size", "48m", "-fs", "HFS+", "-volname", "sample", disk], check=True)
-            sp.run(["hdiutil", "attach", "-nobrowse", "-mountpoint", mount, disk], check=True)
+            sp.run(["hdiutil", "attach", "-nobrowse", "-owners", "on", "-mountpoint", mount, disk], check=True)
             try:
                 vault = mount / "vault"
                 vault.mkdir(mode=0o700)
