@@ -21,8 +21,7 @@ def group(path):
 
 
 paths = subprocess.check_output(["git", "ls-files", "-z"], text=True).split("\0")
-# The updater's own tests stand in for macOS commands, so they run on a Mac.
-files = sorted(p for p in paths if re.search(r"\.(test|spec|story)\.[cm]?[jt]sx?$", p) and not p.startswith((".repos/", "scripts/fork/")))
+files = sorted(p for p in paths if re.search(r"\.(test|spec|story)\.[cm]?[jt]sx?$", p) and not p.startswith(".repos/"))
 batch = [p for p in files if group(p) == name][int(number) - 1 :: SHARES[name]]
 print(len(batch), "of", len(files), "test files", flush=True)
 if name == "node":

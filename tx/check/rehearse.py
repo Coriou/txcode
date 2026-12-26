@@ -3,34 +3,184 @@ from pathlib import Path
 import os
 import sys
 import subprocess
+from unittest.mock import patch
 
 assert __debug__ and os.environ["RUNNER_ENVIRONMENT"] == "github-hosted"
 assert os.environ["GITHUB_REPOSITORY"] == "Coriou/txcode" and os.environ.get("RUNNER_DEBUG") != "1"
 here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here.parent))
+import move as m
+from move_test import local_peer
+from record import record
+
 sys.argv[1:] = ["unused", "unused", "right"]
 exec((here / "package.py").read_text().split("old, new = install")[0])
-old = install(old_dmg, "installed")
-print("manifest", packaged_manifest(old)["t3codeCommitHash"], plist(old)["CFBundleShortVersionString"])
-print("codesign", run("codesign", "--verify", "--deep", "--strict", old).returncode)
-sample(user / "statev2.sqlite")
-path, password = keychain("fixture")
-try:
-    start(old)
-    assert page("!!window.desktopBridge")
-    stop(old)
-    for root in [user, profile]:
-        print("top", sorted(p.name for p in root.iterdir()))
-        print("special", [str(p.relative_to(root)) for p in root.rglob("*")
-                          if p.is_symlink() or not (p.is_dir() or p.is_file() and p.stat().st_nlink == 1)])
-        found = run("/usr/sbin/lsof", "-nP", "+D", root)
-        print("lsof", found.returncode, len(found.stdout), found.stderr[:300])
-    with sqlite3.connect(user / "statev2.sqlite") as db:
-        history = db.execute("SELECT migration_id,name FROM effect_sql_migrations ORDER BY migration_id").fetchall()
-        source = must("git", "show", "8715a6cf24:apps/server/src/persistence/Migrations.ts")
-        expected = [(int(i), n) for i, n in re.findall(r'\[(\d+), "(\w+)", Migration', source)]
-        print("history", len(history), len(expected), sorted(set(history) ^ set(expected))[:10])
-        print("foreign keys", db.execute("PRAGMA foreign_key_check").fetchmany(2))
-        for table in ["scheduled_tasks", "orchestration_v2_projection_subagents", "orchestration_v2_effect_outbox"]:
-            print(table, [r[1] for r in db.execute(f"PRAGMA table_info({table})")])
-finally:
-    must("security", "delete-keychain", path)
+app = install(old_dmg, "installed").resolve()
+temp = work.parent
+vault = work / "vault"
+vault.mkdir(mode=0o700)
+m.connect = local_peer
+m.FLOOR = 0  # disposable runner only
+v = "0.1.18-nightly.20261226.6805"
+a_image, b_image = [next((temp / label).glob("*.dmg")) for label in ("a", "b")]
+old_sha = "8715a6cf24bb16b0591fb441408149e5384db8fb"
+legacy = record(old_sha, "7002000a01b2969ae1356d0e2b46920ce4bfc0bc", OLD, OLD_SHA, old_sha)
+a = record("c03694e2cce3aa26ab1d35ed5e04ca67ed4360e1", "e1779824b836017ee226d5949bb04c013991918c", v,
+           "ee5e2ad91ea3952d2554b4ed399284f1d81ef9dd7243d563cb1ddf1785550600")
+b = record("1eb4b725c678b2844c999bbce4da00c483590e99", "aca414d13461bf88fbd6a4d2aa50e5246f7fb1d8", v,
+           "c020716853c677d96ef6784f96deb188e5cf2ee323d7f5bafdf918b18a2e6955")
+
+
+def cdhash(path):
+    return re.search(r"^CDHash=(\w+)", run("codesign", "-dvvv", path).stderr, re.M)[1]
+
+
+def io():
+    return [int(x) for x in must(temp / "io").split()]
+
+
+def execute(folder, action, confirm=False):
+    task = m.Move(folder)
+    t = time.monotonic()
+    task.run(action, task.state["plan"], confirm)
+    say(folder.name, action, "seconds", round(time.monotonic() - t, 3))
+    return task.state
+
+
+def send(self, slot, history):
+    r, w = io()
+    t = time.monotonic()
+    count = sum(x or 0 for x in m.sizes(self.snapshot(slot)).values())
+    answer = original_send(self, slot, history)
+    read, written = io()
+    elapsed = time.monotonic() - t
+    say("transfer", self.route, count, "seconds", elapsed, "process disk read/written", read - r, written - w)
+    if self.route == "full":
+        assert count / elapsed <= 20e6 and written - w < 1e6
+    return answer
+
+
+def allow(path):
+    keys.add(cdhash(path))
+    private("security", "set-generic-password-partition-list", "-s", "t3code Safe Storage", "-a", "t3code Key",
+            "-S", ",".join(["apple-tool:", "apple:", "unsigned:", *("cdhash:" + h for h in keys)]),
+            "-k", password, login)
+
+
+def launch(cmd, **kwargs):
+    if cmd == ["open", app]:
+        allow(app)
+        cmd = [*cmd, "--args", f"--remote-debugging-port={PORT}"]
+    return original_run(cmd, **kwargs)
+
+
+def view(expected, alerts):
+    assert wait(lambda: page("!!window.desktopBridge && document.querySelectorAll('li[data-thread-item]').length"), 90)
+    assert wait(lambda: threads()[0] == expected, 30)
+    assert threads()[1:] == history
+    assert page("localStorage.getItem('trial')") == "kept"
+    assert json.loads(page("window.desktopBridge.getConnectionCatalog()"))["targets"] == CATALOG["targets"]
+    if expected == 185:
+        assert page("window.txAlerts.get()") == alerts
+    else:
+        settings = page("window.desktopBridge.getClientSettings()")
+        assert all(settings.get(k) == val for k, val in alerts.items())
+    say("read", expected, "threads, messages, draft, connection and alert choices")
+
+
+def close():
+    m.quit_app(app)
+    assert wait(lambda: not processes(), 40)
+
+
+def plan(name, before, after, image):
+    folder = work / name
+    folder.mkdir(mode=0o700)
+    row = dict(app=str(app), image=str(image), vault=str(vault), old=before, new=after, certificate=fingerprint,
+               keychain=str(chain), encryptedVault=True, readerReviewed=True, maintenanceApproved=True)
+    if before == a:
+        row["compatible"] = dict(pair=m.digest([before, after]), writesReviewed=True,
+                                 bothProfilesRoundTrip=True, acceptedRecovery="2026-01-01")
+    (folder / "plan.json").write_bytes(m.encode(row))
+    return folder
+
+
+def exercise():
+    global login, password, keys, history, chain, fingerprint
+    with signer("sample") as (chain, fingerprint, unlock), temporary_chain("login") as (login, password):
+        keys = {cdhash(app)}
+        legacy["legacyCDHash"] = cdhash(app)
+        private("security", "add-generic-password", "-A", "-s", "t3code Safe Storage", "-a", "t3code Key",
+                "-w", secrets.token_urlsafe(16), login)
+        allow(app)
+        sample(user / "statev2.sqlite")
+        (user / "settings.json").write_text('{"worktreeCleanup":{"mode":"off"},"continueThreadsAfterServerUpdate":false}')
+        start(app)
+        assert page(f"""(async () => {{
+          const bridge = window.desktopBridge;
+          await bridge.setClientSettings({{ ...(await bridge.getClientSettings() ?? {{}}), ...{json.dumps(ALERTS)} }});
+          localStorage.setItem("trial", "kept");
+          return bridge.setConnectionCatalog({json.dumps(json.dumps(CATALOG))});
+        }})()""")
+        time.sleep(2)
+        close()
+        history = threads()[1:]
+        (user / "attachments/sample").write_bytes(b"x" * 64_000_000)
+        shutil.copyfile(user / "statev2.sqlite", user / "state.sqlite")
+        first = plan("first", legacy, a, a_image)
+        second = plan("second", a, b, b_image)
+        for folder, expected in ((first, "full"), (second, "short")):
+            assert m.Move(folder).route == expected
+            execute(folder, "check")
+            private("security", "unlock-keychain", "-p", unlock, chain)
+            must("security", "list-keychains", "-d", "user", "-s", login, chain)
+            execute(folder, "backup")
+            staged = folder / m.APP
+            staged.chmod(0o755)
+            try:
+                for cert, row, why in [("0"*40, m.Move(folder).plan["new"], "unexpected signer"),
+                                      (fingerprint, dict(a, version=OLD), "wrong Intel version")]:
+                    try:
+                        m.identity(staged, row, cert)
+                        raise AssertionError("accepted wrong identity")
+                    except ValueError as e:
+                        assert str(e) == why, e
+                        say("refused", why)
+            finally:
+                staged.chmod(0)
+            with patch.object(m.sp, "run", launch):
+                execute(folder, "swap")
+            view(185, ALERTS)
+            execute(folder, "verify", True)
+            if folder == first:
+                close()
+        changed = dict(ALERTS, notifyOnFailure=False)
+        page("window.txAlerts.set(" + json.dumps(changed) + ")")
+        assert page("window.txAlerts.get()") == changed
+        close()
+        subprocess.run([sys.executable, "-u", here / "omp.py", app], check=True, timeout=600)
+        execute(second, "back")
+        start(app)
+        view(185, changed)
+        close()
+        execute(second, "verify", True)
+        s = execute(first, "back")
+        assert s["phase"] == "sealed"
+        execute(first, "back", m.digest([s["plan"], s["later"], s["receipt"]]))
+        start(app)
+        view(133, ALERTS)
+        close()
+        execute(first, "verify", True)
+        assert (user / "attachments/sample").stat().st_size == 64_000_000
+        assert (user / "state.sqlite").is_file()
+        assert len(list(vault.glob("*/complete"))) == 2
+
+
+original_send, m.Move.send = m.Move.send, send
+original_run = subprocess.run
+# Use the trial's ephemeral key and in-memory password for two unlocks.
+source = (here / "sign.py").read_text().replace("yield chain, fingerprint", "yield chain, fingerprint, password")
+exec(source.split("app = Path(sys.argv")[0])
+compile_key = source.split("    subprocess.run([\"clang\"", 1)[1].split('    with signer("sample")')[0]
+exec('subprocess.run(["clang"' + compile_key)
+exercise()

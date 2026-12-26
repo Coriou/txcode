@@ -259,14 +259,7 @@ jobs:
     steps:
       - *patch
       - *source
-      - &tools
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
-        with:
-          node-version-file: package.json
-          cache: false
-          run-install: false
-      - run: vp install --frozen-lockfile
-      - run: TMPDIR="$(cd "$TMPDIR" && pwd -P)" vp test run scripts/fork
+      - run: python3 -IB tx/check/move_test.py
 
   build:
     needs: prepare
@@ -280,7 +273,11 @@ jobs:
     steps:
       - *patch
       - *source
-      - *tools
+      - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
       - run: vp install --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
       - run: node tx/rename.mjs .
       - name: Build the unsigned Intel package without an update address
@@ -288,6 +285,7 @@ jobs:
           export TMPDIR="$(cd "$TMPDIR" && pwd -P)" T3CODE_DESKTOP_SIGNED=false T3CODE_DESKTOP_UPDATE_REPOSITORY=
           unset GITHUB_REPOSITORY
           vp run dist:desktop:dmg:x64 --build-version "$VERSION" --output-dir "$RUNNER_TEMP/out"
+          python3 tx/check/record.py "$RUNNER_TEMP/out/Tx-Code-$VERSION-x64.dmg" "$VERSION"
           cd "$RUNNER_TEMP/out"
           shasum -a 256 "Tx-Code-$VERSION-x64.dmg" | tee SHA256SUMS
       - id: dmg
@@ -296,6 +294,7 @@ jobs:
           name: intel-${{ env.VERSION }}
           path: |
             ${{ runner.temp }}/out/*.dmg
+            ${{ runner.temp }}/out/*.json
             ${{ runner.temp }}/out/SHA256SUMS
           retention-days: 1
           compression-level: 0

@@ -259,11 +259,20 @@ commit = must("git", "rev-parse", "--short=12", "HEAD").strip()
 check("expected version and commit", manifests[1]["version"] == version and manifests[1]["t3codeCommitHash"] == commit, commit)
 feeds = [str(f.relative_to(new)) for f in new.rglob("*app-update.yml")]
 check("the package has no update address", not feeds, feeds)
-accept = r"""machine=x86_64 bundle_id=net.coriou.txcode
-eval "$(sed -n -e '/^plist()/p' -e '/^bundle_version()/p' -e '/^identity()/,/^}/p' "$1")"
-identity "$2" "$3" """
-check("our updater script accepts it", dmg.name == f"Tx-Code-{version}-x64.dmg" and run("bash", "-c", accept, "bash", repo / "scripts/fork/update-txcode-macos.sh", new, version).returncode == 0, dmg.name)
-check("our updater script refuses another version", run("bash", "-c", accept, "bash", repo / "scripts/fork/update-txcode-macos.sh", new, OLD).returncode != 0)
+sys.path.insert(0, str(repo / "tx"))
+from move import identity as check_bundle
+
+
+def accepts(expected):
+    try:
+        check_bundle(new, {"version": expected, "commit": must("git", "rev-parse", "HEAD").strip()}, "0" * 40, staged=True)
+        return True
+    except (ValueError, KeyError, subprocess.CalledProcessError):
+        return False
+
+
+check("our updater script accepts it", dmg.name == f"Tx-Code-{version}-x64.dmg" and accepts(version), dmg.name)
+check("our updater script refuses another version", not accepts(OLD))
 
 say("===== the keychain item each makes by itself")
 names = {}
