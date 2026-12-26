@@ -1,0 +1,23 @@
+name: Tx move rehearsal
+on:
+  push:
+    branches: [tx/light-move]
+    paths: [.github/workflows/tx-rehearse.yml, tx/move.py, tx/check/rehearse.py, tx/check/move.py, tx/check/record.py]
+permissions: {}
+jobs:
+  move:
+    if: github.repository == 'Coriou/txcode'
+    runs-on: macos-26-intel
+    timeout-minutes: 55
+    permissions:
+      actions: read
+    steps:
+      - name: Fetch the rehearsal and 5954 history
+        run: |
+          git init -q
+          git sparse-checkout set tx scripts/fixtures/desktop-launch
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch -q --depth=1 --no-tags --filter=blob:none origin "$GITHUB_SHA" 8715a6cf24bb16b0591fb441408149e5384db8fb
+          git checkout -q --detach "$GITHUB_SHA"
+      - name: Inspect the closed 5954 fixture
+        run: python3 -u tx/check/rehearse.py
