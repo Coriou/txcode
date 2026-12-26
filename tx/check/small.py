@@ -81,7 +81,7 @@ def fixture():
                     db.execute(f"INSERT INTO {table} VALUES ({','.join('?'*len(values))})",values)
         db.execute(f"UPDATE {prefix}metadata SET last_sequence=(SELECT max(sequence) FROM orchestration_events)")
     binary = work / "codex"
-    binary.write_text(f'#!/bin/sh\nif [ "$1" = --version ]; then echo "codex-cli 0.145.0"; exit; fi\nexport T3_CODEX_COLLAB_SCRIPT="{work}/script"\nexec "{shutil.which("node")}" "{peer}/codexCollabMockPeer.mjs"\n')
+    binary.write_text(f'#!/bin/sh\nif [ "$1" = --version ]; then echo "codex-cli 0.166.0"; exit; fi\nexport T3_CODEX_COLLAB_SCRIPT="{work}/script"\nexec "{shutil.which("node")}" "{peer}/codexCollabMockPeer.mjs"\n')
     binary.chmod(0o700)
     driver = dict(driver="codex",enabled=True,config=dict(enabled=True,binaryPath=str(binary)))
     settings = dict(providerInstances=dict(codex=driver),worktreeCleanup=dict(mode="off"),continueThreadsAfterServerUpdate=False)
