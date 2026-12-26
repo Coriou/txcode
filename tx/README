@@ -22,3 +22,68 @@ dependencies installed. The database guards apply to the renamed copy only.
 Never point the upstream developer commands at either real home. The stock
 installer scripts and npm launcher are separate from the desktop package.
 Use Settings in the app to install its bundled command.
+
+Supervised Intel update (rehearsal only)
+Use an independent Terminal with Python 3.11 or newer. Keep the two scripts
+move.py and sign.py together outside the app and both data directories.
+The app, both directories and a new private work directory (0700) must be
+on the same volume. Choose a non-indexed location for the work directory
+(the trial uses a .noindex suffix). Even a search indexer reading a cache
+file stops the move. Keep the last update's directory for the way back.
+Never run a second update during an unverified move. Reserve the reported
+free-space floor throughout, plus staging, migration and one full restore.
+
+Build evidence
+Check the reviewed run, package commit (distinct from the fork revision),
+tree, JSON record and DMG SHA-256 independently. Use the complete reviewed
+JSON objects for old and new. For the first update, reconstruct the 5954
+record from the tagged tree with its raw Git commit in object and the
+independently verified release digest in dmg. Add
+legacyCDHash from that verified image. Later installed builds must match
+the pinned certificate. Never trust a checksum from the download alone.
+
+Put plan.json in the work directory. Supply absolute paths for app, image,
+keychain and knownHosts, an uppercase SHA-1 certificate fingerprint in
+certificate, and the reviewed old and new objects. Supply host as an SSH
+destination and vault as an absolute directory on that machine. Use a
+dedicated account with public key authentication, an independently pinned
+host key, Python 3.11+, and a private 0700 directory on encrypted storage
+with space for the archive and a separate test restore. Trust that machine
+with all server and browser data, including secrets, logs and caches.
+
+Set encryptedVault, readerReviewed and maintenanceApproved to true only
+after confirming storage protection, no extra migration reader, and
+approval for the exact operation and disk reservation. For a short update
+also supply compatible with pair equal to move.digest([old, new]),
+writesReviewed and bothProfilesRoundTrip true after a compatibility review
+and a write test in both directions, and acceptedRecovery set to the
+accepted offsite recovery date (YYYY-MM-DD). Default to a full backup.
+
+Run python3 -IB move.py STEP WORK using the absolute work directory.
+1. check reads the plan and the initial inventory. Resolve every blocker.
+   Save drafts separately. Drain all work, alerts, deliveries and retries.
+   Disable schedules, cleanup (including project overrides), services,
+   competing updaters and automatic backups. Keep them off until reconciled.
+2. With explicit approval for that plan, pass --approve PLAN_DIGEST to
+   each subsequent step. Unlock the dedicated keychain for backup. This
+   stages, signs and locks it, quits that exact app and isolates both homes.
+   Reserve exclusive disk use through verification and recovery.
+3. swap checks the held inventory again and opens the new app once. Wait
+   through migration. Never force quit. Confirm connections, recent history,
+   pins, files, usage, alerts, schedules and absence of unexpected runs.
+   Only then run verify --validated.
+4. back can undo a hold before release. After launch it returns just the
+   app for a short move, or seals newer work separately for a full move.
+   Obtain fresh approval for restoring the exact saved pair before passing
+   --restore RECOVERY_DIGEST to back. Later work stays archived. Reconcile
+   alerts and schedules separately. Open the returned app manually, check
+   the same items and run verify --validated.
+
+On interruption use check and read state.json. If staging stopped, lock the
+signing keychain and check for a mounted image. Keep closed. Do not retry
+a launch or remove locks, partial archives or data by hand. During release
+compare each recorded guard and original inode with both paths. A partial
+exchange, failed migration or ambiguous state needs independent recovery
+review. A failed transfer never authorizes swap. A failed restore leaves
+the newer pair held. Every restore attempt needs room for a full write
+and fresh approval of the new state digest shown by check.
