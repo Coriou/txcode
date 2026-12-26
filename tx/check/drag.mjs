@@ -11,7 +11,7 @@ import * as NodeTimersPromises from "node:timers/promises";
 NodeAssert.equal(process.env.GITHUB_ACTIONS, "true");
 const webRequire = NodeModule.createRequire(NodePath.resolve("apps/web/package.json"));
 const { chromium } = webRequire("playwright");
-const root = NodeFS.mkdtempSync(NodePath.resolve(process.env.RUNNER_TEMP, "drag-"));
+let root = NodeFS.mkdtempSync(NodePath.resolve(process.env.RUNNER_TEMP, "drag-"));
 const frames = NodePath.resolve(process.env.RUNNER_TEMP, "frames");
 NodeFS.mkdirSync(frames);
 const env = {
@@ -63,7 +63,7 @@ async function serve(test) {
 }
 
 const names = ["Layout", "Navigation", "Typography", "Spacing", "Palette"];
-async function seed() {
+async function seed(grouped = false) {
   const token = cli("auth", "session", "issue", "--token-only", "--label", "sample");
   for (const title of ["Atlas", "Studio"]) {
     const workspaceRoot = NodePath.resolve(root, title);
@@ -103,6 +103,10 @@ async function seed() {
       worktreePath: null,
     });
     if (i < 3) dispatch({ type: "thread.pin", threadId: title, orderKey: ["bn", "cn", "dn"][i] });
+  }
+  if (grouped) {
+    for (const threadId of ["Layout", "Navigation", "Spacing"])
+      dispatch({ type: "thread.group.set", threadId, group: { id: "pair", name: "Sketch" } });
   }
   const replies = JSON.parse(
     NodeChildProcess.execFileSync(process.execPath, ["tx/check/rpc.mjs", origin], {
@@ -188,7 +192,7 @@ async function open(folders, expected, test) {
       );
     }, folders);
     await page.goto(origin);
-    await checkOrder(expected);
+    if (expected) await checkOrder(expected);
     await studio.waitFor({ state: folders ? "visible" : "detached" });
     await test({ page, row, studio, drag, checkOrder, capture });
   } catch (error) {
@@ -260,6 +264,55 @@ try {
       await checkOrder(initial);
     });
   });
+  for (const folders of [true, false]) {
+    root = env.HOME = NodeFS.mkdtempSync(NodePath.resolve(process.env.RUNNER_TEMP, "group-"));
+    const data = NodePath.join(root, ".txcode/userdata");
+    NodeFS.mkdirSync(data, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(data, "settings.json"), '{"threadGroupsEnabled":true}');
+    await serve(async () => {
+      await seed(true);
+      await open(folders, null, async ({ page, row, drag }) => {
+        const heading = page.locator('[data-sidebar-row="group:pinned:pair"]');
+        const composer = page.locator("form[data-thread-context-drop]");
+        await heading.waitFor();
+        await row("Typography").click();
+        await composer.waitFor();
+        await composer.evaluate((el) => {
+          window.drops = [];
+          el.addEventListener("t3-thread-context-drop", (event) =>
+            window.drops.push(event.detail.map((ref) => ref.threadId).sort()),
+          );
+        });
+        async function deliver(source, target) {
+          await source.hover();
+          const a = await source.boundingBox();
+          const b = await target.boundingBox();
+          await page.mouse.move(a.x + 45, a.y + a.height / 2);
+          await page.mouse.down();
+          await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 24 });
+          await page.mouse.up();
+        }
+        const members = ["Layout", "Navigation", "Spacing"];
+        await deliver(heading, composer);
+        await until(async () => (await page.evaluate(() => window.drops.length)) === 1);
+        NodeAssert.deepEqual(await page.evaluate(() => window.drops[0]), members);
+        await deliver(row("Layout"), composer);
+        await deliver(heading, row("Typography"));
+        await until(() => saved() !== initial);
+        await heading.click();
+        await row("Layout").waitFor({ state: "hidden" });
+        await deliver(heading, composer);
+        NodeAssert.deepEqual(await page.evaluate(() => window.drops.at(-1)), members);
+        await deliver(heading, row("Typography"));
+        await until(() => saved() === initial);
+        await heading.click();
+        await row("Spacing").waitFor();
+        await drag("Spacing", row("Navigation"));
+        await until(() => saved() === "Layout,Spacing,Navigation,Typography");
+        console.log("Pinned group move saved", folders, saved());
+      });
+    });
+  }
 } finally {
   await browser.close();
 }

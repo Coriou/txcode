@@ -131,7 +131,7 @@ it("ignores a failed completion banner after another run starts", async () => {
 
 for (const version of [undefined, 1]) {
   it("imports approval settings once, version " + version, async () => {
-    const { currentChoices, alertProblem, saveChoice } = await import("../tx/alerts");
+    const { currentChoices, saveChoice } = await import("../tx/alerts");
     const { readBrowserClientSettings: read, writeBrowserClientSettings: write } = await import("../clientPersistenceStorage");
     const key = "t3code:client-settings:v1";
     const copy = "txcode:before-alerts:v1";
@@ -154,11 +154,11 @@ for (const version of [undefined, 1]) {
         else localStorage.removeItem(alerts);
         expect(read()?.notificationMode).toBe("off");
         expect(currentChoices().focus).toBe("unfocused");
-        expect(alertProblem()).toBe(copy);
+        expect(currentChoices().problem).toBe(copy);
         write({...settings, notificationMode:"off"});
         await saveChoice("approval", false);
         expect(currentChoices().kinds.approval).toBe(false);
-        expect(alertProblem()).toBeNull();
+        expect(currentChoices().problem).toBeNull();
         expect(localStorage.getItem(copy)).toBe(old);
       }
     } finally {

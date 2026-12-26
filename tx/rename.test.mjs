@@ -48,6 +48,10 @@ NodeTest.after(() => NodeFS.rmSync(copy, { recursive: true, force: true }));
 
 const prompt = "apps/web/src/components/onboarding/DesktopSignInStep.tsx";
 const surprises = {
+  "a changed migration reader": [
+    "apps/server/src/persistence/Migrations.ts",
+    (s) => s.replace('platform !== "darwin"', 'platform != "darwin"'),
+  ],
   "a new path in an advisory file": [prompt, (s) => s + '\nconst x = ".t3";'],
   "a new key in an advisory file": [prompt, (s) => s + '\nconst x = "t3code:token";'],
   "a profile generation": ["apps/server/src/config.ts", (s) => s + '\nconst x = "t3code-v3";'],

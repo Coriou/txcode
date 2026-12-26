@@ -364,35 +364,70 @@ if wrong == "right":
     official = decoys[".t3"]
     alias = work / "alias"
     alias.symlink_to(official)
-    for target in (official, alias, alias / "new", home / ".T3"):
-        for command in ([new / "Contents/MacOS" / plist(new)["CFBundleExecutable"]],
-                        [data / "bin/t3", "--version"]):
+    launcher = data / "bin/t3"
+    binary = new / "Contents/MacOS" / plist(new)["CFBundleExecutable"]
+    dangling = work / "dangling"
+    dangling.symlink_to(official / "not-created")
+    for target in (official, alias, alias / "new", home / ".T3", dangling):
+        for command in ([binary], [launcher, "theme", "clear"]):
             result = run(*command, env=dict(os.environ, T3CODE_HOME=str(target)))
             check(f"{command[0].name} refuses {target.name}", result.returncode == 78 and
-                  "Refusing T3CODE_HOME" in result.stderr, result.stderr[-200:])
-    # A bad alert file must be visible before any edit and both saves must fail.
+                  "Refusing to use T3 Code data" in result.stderr, result.stderr[-200:])
+    for name, inherited, extra, status in (
+        ("default", None, [], 0),
+        ("app home", data, [], 0),
+        ("safe override", official, ["--base-dir", work / "separate"], 0),
+        ("explicit upstream", data, ["--base-dir", official], 78),
+        ("explicit dangling", data, ["--base-dir", dangling], 78),
+    ):
+        env = dict(os.environ)
+        if inherited:
+            env["T3CODE_HOME"] = str(inherited)
+        done = run(launcher, "theme", "clear", *extra, cwd=work, env=env)
+        check("launcher " + name, done.returncode == status, done.stderr[-200:])
+    official.rename(work / "saved")
+    official.symlink_to(work / "unmounted")
+    try:
+        check("version ignores offline upstream", run(launcher, "--version", cwd=work).returncode == 0)
+        check("offline destination refused", run(launcher, "theme", "clear", "--base-dir",
+              work / "unmounted", cwd=work).returncode == 78)
+    finally:
+        official.unlink()
+        (work / "saved").rename(official)
+    data.rename(work / "normal")
+    data.symlink_to(official)
+    try:
+        check("default link refused before startup", run(binary).returncode == 78)
+        check("default link refused by CLI", run(work / "normal/bin/t3", "theme", "clear").returncode == 78)
+    finally:
+        data.unlink()
+        (work / "normal").rename(data)
+    # A damaged choice leaves both writers available and the first copy intact.
     alerts = user / "tx-alerts.json"
     client = user / "client-settings.json"
-    original = client.read_bytes()
+    backup = user / "client-settings.before-alerts.json"
+    original = backup.read_bytes()
+    check("original saved before edits", json.loads(original) == saved)
     good = alerts.read_bytes()
     alerts.write_text("{")
     start(new)
     try:
         page('document.querySelector("[aria-label=Settings]")?.click()')
-        check("read-only recovery guidance", wait(lambda: page(
-            'document.body.innerText.includes("tx-alerts.json") && document.body.innerText.includes("read-only") && !document.body.innerText.includes("Failure alerts")'), 15))
-        check("both saves refused", page("""(async () => {
+        check("default alert guidance", wait(lambda: page(
+            'document.body.innerText.includes("client-settings.before-alerts.json") && document.body.innerText.includes("Failure alerts")'), 15))
+        check("both saves succeed", page("""(async () => {
           const b = window.desktopBridge;
           const settings = await b.getClientSettings();
           const results = await Promise.allSettled([
             b.setClientSettings({...settings, inAppNotificationsEnabled: !settings.inAppNotificationsEnabled}),
             window.txAlerts.set({notifyOnUserInputRequested: false})
           ]);
-          return results.every(r => r.status === "rejected");
+          return results.every(r => r.status === "fulfilled");
         })()"""))
     finally:
         stop(new)
-    check("both originals preserved", client.read_bytes() == original and alerts.read_text() == "{")
+    check("saved new choice", json.loads(alerts.read_text())["notifyOnUserInputRequested"] is False)
+    check("original unchanged", backup.read_bytes() == original)
     alerts.write_bytes(good)
     # Take the port immediately after exit. A collision must not prevent startup.
     with socket.socket() as previous:
@@ -400,12 +435,26 @@ if wrong == "right":
         previous.bind(("127.0.0.1", 3770))
         previous.listen()
         start(new)
-        attempt("saves resume after recovery", save_again)
+        attempt("later saves preserve choices", save_again)
         attempt("a busy feed port does not prevent startup", listed)
         stop(new)
     start(new)
     attempt("the feed takes over port 3770 after restart", feed)
     stop(new)
+    # Replay an older flat profile with just one approval opt-in.
+    backup.rename(work / "first-copy")
+    alerts.rename(work / "first-choices")
+    client.rename(work / "first-settings")
+    client.write_text('{"notificationMode":"off","notifyOnApprovalRequested":true}')
+    start(new)
+    try:
+        check("unversioned approval enabled", page("window.txAlerts.get().notifyOnApprovalRequested") and
+              page("window.desktopBridge.getClientSettings().then(s=>s.notificationMode)") == "notifications")
+    finally:
+        stop(new)
+        (work / "first-copy").replace(backup)
+        (work / "first-choices").replace(alerts)
+        (work / "first-settings").replace(client)
 
 
 def same_threads():

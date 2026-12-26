@@ -8,7 +8,9 @@ function resolve(file) {
   try {
     return NodeFS.realpathSync.native(file);
   } catch (error) {
-    if (error.code !== "ENOENT" || NodeFS.lstatSync(file, { throwIfNoEntry: false })) throw error;
+    if (error.code !== "ENOENT") throw error;
+    if (NodeFS.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink())
+      return resolve(NodePath.resolve(resolve(NodePath.dirname(file)), NodeFS.readlinkSync(file)));
     return NodePath.join(resolve(NodePath.dirname(file)), NodePath.basename(file));
   }
 }
@@ -17,12 +19,17 @@ export function protectedDatabase(file) {
   return protectedFile(file, [".t3", ".txcode"]);
 }
 
-export function upstreamHome(base) {
-  const names = [".t3"];
-  return (
-    protectedFile(base, names) ||
-    protectedFile(NodePath.resolve(base, "userdata", "statev2.sqlite"), names)
-  );
+export function guardHome(input) {
+  const base = NodePath.resolve(input.replace(/^~(?=[/\\])/, () => NodeOS.homedir()));
+  if (
+    ["", "userdata", "userdata/statev2.sqlite"].some((part) =>
+      protectedFile(NodePath.join(base, part), [".t3"]),
+    )
+  ) {
+    console.error("Refusing to use T3 Code data. Choose a separate folder for Tx Code.");
+    process.exit(78);
+  }
+  return base;
 }
 
 function protectedFile(file, names) {

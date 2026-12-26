@@ -300,7 +300,18 @@ export function startThreadNotifications(
           mode,
           isThreadPopoutFocused(ref),
         );
-    const fallback = (): void => present(environmentId, { ...state, toastOnly: true }, kind, m);
+    const fallback = () => {
+      const current = watched.get(environmentId)?.previous.get(thread.id);
+      if (!current || current.thread.archivedAt !== null) return;
+      if (
+        kind === "completion"
+          ? current.settled &&
+            current.completedAt === state.completedAt &&
+            current.thread.latestRun?.runId === thread.latestRun?.runId
+          : current.attention !== null && current.attention === state.attention
+      )
+        present(environmentId, { ...current, toastOnly: true }, kind, m);
+    };
     if (!state.toastOnly && hasNotificationSound(mode)) {
       void playNotificationSound(kind, () =>
         hasNotificationSound(getClientSettings().notificationMode),

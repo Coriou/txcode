@@ -1,20 +1,23 @@
 import { assert, describe, it, vi } from "vite-plus/test";
 
-import {
-  decideAlert,
-  importAlerts,
-  readChoices,
-  saveChoice,
-  systemAlert,
-  writeChoices,
-} from "./alerts";
+import { currentChoices, decideAlert, importAlerts, saveChoice, systemAlert } from "./alerts";
+import { migrate, readChoices } from "../../../../packages/shared/src/txAlerts.ts";
+
+function snapshot(saved: unknown) {
+  vi.stubGlobal("txAlerts", { get: () => saved });
+  try {
+    return currentChoices();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}
 
 const focused = { focused: true, onScreen: false } as const;
 
 describe("alert choices", () => {
   it("behaves like upstream until something was chosen", () => {
     for (const saved of [null, {}, { notificationMode: "sound" }, "broken"]) {
-      const choices = readChoices(saved);
+      const choices = snapshot(readChoices(JSON.stringify(saved)) ?? "backup");
       assert.equal(decideAlert(choices, { kind: "completed", ...focused }), "upstream");
     }
   });
@@ -28,15 +31,15 @@ describe("alert choices", () => {
       notificationFocusRule: "always",
       notificationForegroundKinds: ["turn-failed"],
     };
-    const choices = readChoices(saved);
-    assert.deepEqual(writeChoices(choices), saved);
+    const choices = snapshot(saved);
+    assert.deepEqual(readChoices(JSON.stringify(saved)), saved);
     assert.equal(decideAlert(choices, { kind: "completed", ...focused }), "hide");
     assert.equal(decideAlert(choices, { kind: "failed", ...focused }), "show");
     assert.equal(decideAlert(choices, { kind: "approval", ...focused }), "upstream");
   });
 
   it("shows another thread's alert while the window is focused, not the open one's", () => {
-    const choices = readChoices({ notificationFocusRule: "unfocused-or-different-thread" });
+    const choices = snapshot({ notificationFocusRule: "unfocused-or-different-thread" });
     assert.equal(decideAlert(choices, { kind: "input", ...focused }), "show");
     assert.equal(
       decideAlert(choices, { kind: "input", focused: true, onScreen: true }),
@@ -71,27 +74,35 @@ it("can switch approvals back on after importing foreground kinds", async () => 
   try {
     await saveChoice("approval", false);
     await saveChoice("approval", true);
-    assert.equal(decideAlert(readChoices(saved), { kind: "approval", ...focused }), "show");
+    assert.equal(decideAlert(currentChoices(), { kind: "approval", ...focused }), "show");
   } finally {
     vi.unstubAllGlobals();
   }
 });
 
-it("verifies the browser copy and preserves a later change on the next import", () => {
-  const key = "txcode:alerts:v1";
-  const storage = new Map([["t3code:client-settings:v1", '{"notifyOnFailure":false}']]);
+it("keeps sounds and combines legacy foreground kinds with upstream alerts", () => {
+  const migrateMode = (notificationMode: string) =>
+    migrate(JSON.stringify({ notificationMode, notifyOnFailure: true }));
+  assert.include(migrateMode("sound")?.settings, "notifications-and-sound");
+  assert.deepEqual(migrateMode("notifications")?.choices, {
+    notifyOnTurnCompleted: true,
+    notifyOnFailure: true,
+    notifyOnApprovalRequested: true,
+    notifyOnUserInputRequested: true,
+    notificationForegroundKinds: ["turn-failed"],
+  });
+});
+
+it("never rewrites an original if the browser silently drops the backup", () => {
+  const old = '{"notifyOnApprovalRequested":true}';
+  const setItem = vi.fn();
   vi.stubGlobal("localStorage", {
-    getItem: (name: string) => storage.get(name) ?? null,
-    setItem: (name: string, value: string) => storage.set(name, value),
+    getItem: (key: string) => (key === "settings" ? old : null),
+    setItem,
   });
   try {
-    const imported = importAlerts();
-    assert.isFalse(imported?.notifyOnFailure);
-    assert.equal(storage.get(key), JSON.stringify(imported));
-    storage.set(key, '{"notifyOnFailure":true}');
-    assert.isTrue(importAlerts()?.notifyOnFailure);
-    storage.set(key, "{}");
-    assert.throws(importAlerts);
+    assert.throws(() => importAlerts("settings"), "txcode:before-alerts:v1");
+    assert.deepEqual(setItem.mock.calls, [["txcode:before-alerts:v1", old]]);
   } finally {
     vi.unstubAllGlobals();
   }

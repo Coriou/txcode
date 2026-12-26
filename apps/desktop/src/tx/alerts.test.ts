@@ -14,7 +14,7 @@ const start = Effect.fnUntraced(function* (stateDir: string) {
   const invoke = new Map<string, (raw: unknown) => Effect.Effect<unknown, string>>();
   const sync = new Map<string, () => Effect.Effect<unknown>>();
   const context = yield* Effect.context<never>();
-  const writable = yield* installAlerts().pipe(
+  yield* installAlerts().pipe(
     Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
       stateDir,
       clientSettingsPath: path.join(stateDir, "client-settings.json"),
@@ -43,7 +43,6 @@ const start = Effect.fnUntraced(function* (stateDir: string) {
     Effect.provideContext(context),
   );
   return {
-    writable,
     get: sync.get(GET_ALERTS_CHANNEL)!(),
     set: (choices: unknown) => invoke.get(SET_ALERTS_CHANNEL)!(choices),
   };
@@ -57,7 +56,10 @@ it.layer(NodeServices.layer)("alert choices", (it) => {
       const stateDir = yield* fs.makeTempDirectoryScoped();
       const settings = path.join(stateDir, "client-settings.json");
       const old = { notifyOnTurnCompleted: false, notificationFocusRule: "always" };
-      yield* fs.writeFileString(settings, JSON.stringify({ ...old, timestampFormat: "locale" }));
+      yield* fs.writeFileString(
+        settings,
+        JSON.stringify({ ...old, notificationPreferencesVersion: 1, timestampFormat: "locale" }),
+      );
 
       const first = yield* start(stateDir);
       assert.deepEqual(yield* first.get, old);
@@ -76,7 +78,7 @@ it.layer(NodeServices.layer)("alert choices", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const stateDir = yield* fs.makeTempDirectoryScoped();
-      assert.isNull(yield* (yield* start(stateDir)).get);
+      assert.deepEqual(yield* (yield* start(stateDir)).get, { notificationFocusRule: "unfocused" });
       assert.isFalse(yield* fs.exists(path.join(stateDir, ALERTS_FILE_NAME)));
     }),
   );
@@ -87,10 +89,9 @@ it.layer(NodeServices.layer)("alert choices", (it) => {
       const dir = yield* fs.makeTempDirectoryScoped();
       yield* fs.writeFileString(
         path.join(dir, "client-settings.json"),
-        '\uFEFF{ /* old */ "settings": { "notifyOnFailure": false, }, }',
+        '\uFEFF{ /* old */ "settings": { "notificationPreferencesVersion": 1, "notifyOnFailure": false, }, }',
       );
       const app = yield* start(dir);
-      assert.isTrue(app.writable);
       assert.deepEqual(yield* app.get, { notifyOnFailure: false });
       yield* Effect.all(
         [
@@ -107,61 +108,42 @@ it.layer(NodeServices.layer)("alert choices", (it) => {
     }),
   );
 
-  it.effect("keeps the original and refuses edits until an interrupted import can retry", () =>
+  it.effect("converts only unversioned opt-ins and keeps the original through later saves", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const dir = yield* fs.makeTempDirectoryScoped();
-      const source = path.join(dir, "client-settings.json");
-      const original = '{"notifyOnFailure":false}';
-      yield* fs.writeFileString(source, original);
-      const app = yield* start(dir).pipe(
-        Effect.provideService(
-          FileSystem.FileSystem,
-          FileSystem.FileSystem.of({
-            ...fs,
-            rename: (_, to) => fs.rename(path.join(dir, "missing"), to),
-          }),
-        ),
-      );
-      assert.isFalse(app.writable);
-      assert.isTrue(yield* Effect.isFailure(app.set({ notifyOnFailure: true })));
-      assert.equal(yield* fs.readFileString(source), original);
-      assert.isFalse(yield* fs.exists(path.join(dir, ALERTS_FILE_NAME)));
-      const dropped = yield* start(dir).pipe(
-        Effect.provideService(
-          FileSystem.FileSystem,
-          FileSystem.FileSystem.of({ ...fs, rename: () => Effect.void }),
-        ),
-      );
-      assert.isFalse(dropped.writable);
-      assert.equal(yield* dropped.get, ALERTS_FILE_NAME);
-      assert.equal(yield* fs.readFileString(source), original);
-      const retry = yield* start(dir);
-      assert.isTrue(retry.writable);
-      assert.deepEqual(yield* retry.get, { notifyOnFailure: false });
-    }),
-  );
-
-  it.effect("preserves both originals on damage and blocks both saves", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      for (const [file, raw] of [
-        [ALERTS_FILE_NAME, "{}"],
-        [ALERTS_FILE_NAME, "{"],
-        [ALERTS_FILE_NAME, '{"notifyOnFailure":0}'],
-        ["client-settings.json", '{"settings":null}'],
-        ["client-settings.json", ""],
-      ] as const) {
+      for (const version of [undefined, 1]) {
         const dir = yield* fs.makeTempDirectoryScoped();
-        const source = path.join(dir, file);
-        yield* fs.writeFileString(source, raw);
+        const source = path.join(dir, "client-settings.json");
+        const copy = path.join(dir, "client-settings.before-alerts.json");
+        const alerts = path.join(dir, ALERTS_FILE_NAME);
+        const old = JSON.stringify({
+          notifyOnApprovalRequested: true,
+          notificationMode: "off",
+          notificationPreferencesVersion: version,
+        });
+        yield* fs.writeFileString(source, old);
         const app = yield* start(dir);
-        assert.isFalse(app.writable);
-        assert.equal(yield* app.get, file);
-        assert.isTrue(yield* Effect.isFailure(app.set({ notifyOnFailure: true })));
-        assert.equal(yield* fs.readFileString(source), raw);
+        assert.include(yield* app.get, { notifyOnApprovalRequested: true });
+        assert.equal(
+          JSON.parse(yield* fs.readFileString(source)).notificationMode,
+          version ? "off" : "notifications",
+        );
+        const off = '{"notificationMode":"off"}';
+        yield* fs.writeFileString(source, off);
+        for (const raw of ["{", "{}", '{"notifyOnFailure":0}', null]) {
+          if (raw === null) yield* fs.remove(alerts);
+          else yield* fs.writeFileString(alerts, raw);
+          const again = yield* start(dir);
+          assert.equal(yield* again.get, copy);
+          yield* again.set({ notifyOnFailure: false });
+          assert.deepEqual(yield* (yield* start(dir)).get, {
+            notificationFocusRule: "unfocused",
+            notifyOnFailure: false,
+          });
+          assert.equal(yield* fs.readFileString(copy), old);
+          assert.equal(yield* fs.readFileString(source), off);
+        }
       }
     }),
   );

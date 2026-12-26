@@ -12,7 +12,6 @@ import {
 import { Switch } from "../components/ui/switch";
 import {
   ALERT_KINDS,
-  alertProblem,
   currentChoices,
   FOCUS_RULES,
   saveChoice,
@@ -31,10 +30,7 @@ const ENGLISH = {
   always: "Always",
   unfocused: "When unfocused",
   "unfocused-or-different-thread": "When unfocused or viewing another thread",
-  recovery:
-    "Settings are read-only. Quit, keep both settings files, restore a verified copy and restart.",
-  browser:
-    "Settings are read-only. Preserve both storage entries, restore a verified copy and reload.",
+  recovery: "Using default alerts. Original settings saved in",
   failedToSave: "This choice could not be saved.",
 };
 const FRENCH: typeof ENGLISH = {
@@ -48,10 +44,7 @@ const FRENCH: typeof ENGLISH = {
   always: "Toujours",
   unfocused: "Quand la fenêtre est inactive",
   "unfocused-or-different-thread": "Quand la fenêtre est inactive ou qu’un autre fil est ouvert",
-  recovery:
-    "Réglages en lecture seule. Quittez, gardez les deux fichiers, restaurez une copie vérifiée puis relancez.",
-  browser:
-    "Réglages en lecture seule. Gardez les deux entrées, restaurez une copie vérifiée puis rechargez.",
+  recovery: "Alertes par défaut. Réglages d’origine conservés dans",
   failedToSave: "Ce choix n’a pas pu être enregistré.",
 };
 
@@ -59,14 +52,6 @@ export function AlertSettings() {
   const words = useLocale().startsWith("fr") ? FRENCH : ENGLISH;
   const choices = useSyncExternalStore(subscribeChoices, currentChoices);
   const [failed, setFailed] = useState(false);
-  const problem = alertProblem();
-  if (problem) {
-    return (
-      <p role="alert">
-        <strong>{problem}</strong> {problem.endsWith(".json") ? words.recovery : words.browser}
-      </p>
-    );
-  }
   const change = (...args: Parameters<typeof saveChoice>) => {
     setFailed(false);
     saveChoice(...args).catch(() => setFailed(true));
@@ -74,6 +59,11 @@ export function AlertSettings() {
 
   return (
     <>
+      {choices.problem && (
+        <p role="alert">
+          {words.recovery} <strong>{choices.problem}</strong>
+        </p>
+      )}
       {ALERT_KINDS.map((kind) => (
         <SettingsRow
           key={kind}

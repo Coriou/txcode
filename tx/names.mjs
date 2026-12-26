@@ -12,14 +12,15 @@ const sqlite = "apps/server/scripts/t3-sqlite-state.ts";
 
 // prettier-ignore
 export const change = [
-  // Check before Electron acquires its profile or the CLI starts a service.
-  ...[[desktop, 'import * as MacPermissions', 'main'], [server, 'import * as NodeFS', 'bin']].map(([dir, find, entry]) => ({
-    file: `${dir}/${entry}.ts`, find, count: 1, put: `import "../../../tx/home.mjs";\n${find}`, why: "Reject an inherited upstream home"
+  // Check the effective home after option precedence, before deriving any paths.
+  ...[[desktop + "/app/DesktopStatePaths.ts", "import * as Option", "../../../../"], [server + "/os-jank.ts", "import * as HostProcess", "../../../"]].map(([file, find, root]) => ({
+    file, find, count: 1, put: `import { guardHome } from "${root}tx/protect.mjs";\n${find}`, why: "Guard the selected data folder"
   })),
-  // Where data lives. A wrong value opens, or starts, someone else's data.
-  { file: `${desktop}/app/DesktopStatePaths.ts`, find: '".t3"', count: 1, put: '".txcode"', why: "Data folder, as the app opens it" },
-  { file: `${server}/os-jank.ts`, find: '".t3"', count: 1, put: '".txcode"', why: "Data folder, as the server opens it" },
-  { file: `${server}/cli/browser.ts`, find: '".t3"', count: 1, put: '".txcode"', why: "Data folder under sudo" },
+  { file: `${desktop}/app/DesktopStatePaths.ts`, find: 'return Option.getOrElse(normalizeConfiguredBaseDir(input.t3Home), () =>\n    input.joinPath(input.homeDirectory, ".t3"),\n  );', count: 1, put: 'return guardHome(Option.getOrElse(normalizeConfiguredBaseDir(input.t3Home), () => input.joinPath(input.homeDirectory, ".txcode")));', why: "Guard the desktop home" },
+  { file: `${server}/os-jank.ts`, find: 'return join(yield* HostProcess.HomeDirectory, ".t3");', count: 1, put: 'return guardHome(join(yield* HostProcess.HomeDirectory, ".txcode"));', why: "Guard the default launcher home" },
+  { file: `${server}/os-jank.ts`, find: 'return resolve(yield* expandHomePath(raw.trim()));', count: 1, put: 'return guardHome(resolve(yield* expandHomePath(raw.trim())));', why: "Guard the selected launcher home" },
+  { file: `${server}/cli/browser.ts`, find: 'home ? path.join(home, ".t3") : yield* resolveBaseDir(undefined)', count: 1, put: 'yield* resolveBaseDir(home ? path.join(home, ".txcode") : undefined)', why: "Data folder under sudo" },
+  { file: `${server}/persistence/Migrations.ts`, find: 'if (platform !== "darwin" && platform !== "linux") return;', count: 1, put: 'if (platform !== "linux") return;', why: "Skip the parallel database read on macOS" },
   { file: "packages/shared/src/managedPolicyFile.ts", find: '    ".t3",\n', count: 1, put: '    ".txcode",\n', why: "Data folder, for an administrator's saved policy" },
   { file: `${desktop}/app/DesktopUserData.ts`, find: '"t3code-v2"', count: 1, put: '"txcode-v2"', why: "Browser profile: local storage, cookies" },
   { file: `${desktop}/app/DesktopUserData.ts`, find: '"T3 Code (Alpha)"', count: 1, put: '"Tx Code (Legacy)"', why: "Older profile it may read" },
@@ -43,7 +44,9 @@ export const change = [
 
   // Check legacy browser choices before upstream can discard them.
   { file: "apps/web/src/clientPersistenceStorage.ts", find: 'import { getLocalStorageItem,', count: 1, put: 'import { importAlerts } from "./tx/alerts";\nimport { getLocalStorageItem,', why: "Browser alert import" },
-  { file: "apps/web/src/clientPersistenceStorage.ts", find: '  setLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY,', count: 1, put: '  importAlerts();\n  setLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY,', why: "Preserve legacy choices on failure" },
+  ...["return getLocalStorageItem", "setLocalStorageItem"].map((call) => ({
+    file: "apps/web/src/clientPersistenceStorage.ts", find: `  ${call}(CLIENT_SETTINGS_STORAGE_KEY,`, count: 1, put: `  importAlerts(CLIENT_SETTINGS_STORAGE_KEY);\n  ${call}(CLIENT_SETTINGS_STORAGE_KEY,`, why: "Import before reading or writing settings"
+  })),
 
   // Behaviour.
   { file: "packages/contracts/src/settings.ts", find: 'DEFAULT_TELEMETRY_TIER: TelemetryTier = "minimal"', count: 1, put: 'DEFAULT_TELEMETRY_TIER: TelemetryTier = "off"', why: "Telemetry off unless chosen" },

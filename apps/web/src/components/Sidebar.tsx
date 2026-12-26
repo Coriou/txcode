@@ -2788,7 +2788,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const overId = event.collisions?.[0]?.id ?? event.over?.id;
     const planned = overId === undefined ? null : planDrop(String(event.active.id), String(overId));
     if (planned === null) return;
-    if (projectFolders !== null && planned.plan.kind !== "reorder-pinned") return;
+    if (
+      projectFolders !== null &&
+      (dragState?.activeSection !== "pinned" || planned.target.section !== "pinned")
+    )
+      return;
     const { plan, target, thread: activeThread, group } = planned;
     const activeKey = threadShellKey(activeThread);
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
