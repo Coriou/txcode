@@ -29,7 +29,7 @@ CATCHES = {
              "the alert choices outlive upstream's own save", "the saved connection is read",
              "threads and messages are unchanged in the database"},
     "profile": {"decoy t3code-v2 unchanged", "local storage is kept"},
-    "feed": {"the package has no update address"},
+    "feed": {"the package has no update address", "our updater script accepts it"},
     "name": {"the saved connection is read", "no other keychain item appears",
              "both use the same keychain item", "exact package name"},
 }[wrong]

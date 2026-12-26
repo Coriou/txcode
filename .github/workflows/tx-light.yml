@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: tx-light-6774-${{ github.ref }}
+  group: tx-light-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -61,19 +61,6 @@ jobs:
           git sparse-checkout set --no-cone '/*' '!/.repos/' '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
           again git fetch -q --no-tags --filter=blob:none --depth=1 origin "$GITHUB_SHA"
           again git checkout -q --detach FETCH_HEAD
-          # Replay the same changes on the previous nightly, only in this runner.
-          previous=b601fc05787820e078977df3fa6e1fd23e87f52e
-          base=44d713302d5108a96164e1154286793350b5f192
-          again git fetch -q --no-tags --filter=blob:none --depth=1 origin "$previous" "$base"
-          tree=$(git merge-tree --write-tree --merge-base="$base" HEAD "$previous")
-          export GIT_AUTHOR_DATE="$(git show -s --format=%aI HEAD)"
-          export GIT_COMMITTER_DATE="$GIT_AUTHOR_DATE"
-          git config user.name "Build"
-          git config user.email "build@example.invalid"
-          git checkout -q --detach "$(git commit-tree "$tree" -p "$previous" -m "Replay $GITHUB_SHA")"
-          printf 'VERSION=0.1.18-nightly.20261225.6774\nUPSTREAM=%s\n' "$previous" > tx/upstream
-          git commit -qm "Select the previous nightly" -- tx/upstream
-          git log -2 --oneline
           cat tx/upstream >> "$GITHUB_ENV"
           cp -R tx "$RUNNER_TEMP/tx"
       - name: Take upstream's own commit
