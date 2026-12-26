@@ -22,7 +22,7 @@ export function protectedDatabase(file) {
 export function guardHome(input) {
   const base = NodePath.resolve(input.replace(/^~(?=[/\\])/, () => NodeOS.homedir()));
   if (
-    ["", "userdata", "userdata/statev2.sqlite"].some((part) =>
+    ["", "userdata", "dev", "userdata/statev2.sqlite", "dev/statev2.sqlite"].some((part) =>
       protectedFile(NodePath.join(base, part), [".t3"]),
     )
   ) {

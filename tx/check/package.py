@@ -386,6 +386,17 @@ if wrong == "right":
             env["T3CODE_HOME"] = str(inherited)
         done = run(launcher, "theme", "clear", *extra, cwd=work, env=env)
         check("launcher " + name, done.returncode == status, done.stderr[-200:])
+    checkout = work / "checkout"
+    checkout.mkdir()
+    (checkout / ".git").write_text("gitdir: ../repo/.git/worktrees/checkout\n")
+    (checkout / ".t3").symlink_to(official)
+    for label, args in (
+        ("worktree pairing", ["pair"]),
+        ("service launcher", ["__service-launcher", "--base-dir", official]),
+    ):
+        result = run(launcher, *args, cwd=checkout)
+        check(label + " refused", result.returncode == 78 and
+              "Refusing to use T3 Code data" in result.stderr, result.stderr[-200:])
     official.rename(work / "saved")
     official.symlink_to(work / "unmounted")
     try:

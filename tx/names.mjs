@@ -13,12 +13,14 @@ const sqlite = "apps/server/scripts/t3-sqlite-state.ts";
 // prettier-ignore
 export const change = [
   // Check the effective home after option precedence, before deriving any paths.
-  ...[[desktop + "/app/DesktopStatePaths.ts", "import * as Option", "../../../../"], [server + "/os-jank.ts", "import * as HostProcess", "../../../"]].map(([file, find, root]) => ({
+  ...[[desktop + "/app/DesktopStatePaths.ts", "import * as Option", "../../../../"], [server + "/os-jank.ts", "import * as HostProcess", "../../../"], [server + "/serviceLauncher.ts", "import * as NodeChildProcess", "../../../"]].map(([file, find, root]) => ({
     file, find, count: 1, put: `import { guardHome } from "${root}tx/protect.mjs";\n${find}`, why: "Guard the selected data folder"
   })),
   { file: `${desktop}/app/DesktopStatePaths.ts`, find: 'return Option.getOrElse(normalizeConfiguredBaseDir(input.t3Home), () =>\n    input.joinPath(input.homeDirectory, ".t3"),\n  );', count: 1, put: 'return guardHome(Option.getOrElse(normalizeConfiguredBaseDir(input.t3Home), () => input.joinPath(input.homeDirectory, ".txcode")));', why: "Guard the desktop home" },
   { file: `${server}/os-jank.ts`, find: 'return join(yield* HostProcess.HomeDirectory, ".t3");', count: 1, put: 'return guardHome(join(yield* HostProcess.HomeDirectory, ".txcode"));', why: "Guard the default launcher home" },
   { file: `${server}/os-jank.ts`, find: 'return resolve(yield* expandHomePath(raw.trim()));', count: 1, put: 'return guardHome(resolve(yield* expandHomePath(raw.trim())));', why: "Guard the selected launcher home" },
+  { file: `${server}/cli/pair.ts`, find: 'bases.push(worktreeHome);', count: 1, put: 'bases.push(yield* resolveBaseDir(worktreeHome));', why: "Pairing also accepts a worktree home" },
+  { file: `${server}/serviceLauncher.ts`, find: 'const baseDir = options.baseDir ?? process.env.T3CODE_HOME;', count: 1, put: 'const selected = options.baseDir ?? process.env.T3CODE_HOME;\n  const baseDir = selected?.trim() ? guardHome(selected) : undefined;', why: "The service starts without the CLI parser" },
   { file: `${server}/cli/browser.ts`, find: 'home ? path.join(home, ".t3") : yield* resolveBaseDir(undefined)', count: 1, put: 'yield* resolveBaseDir(home ? path.join(home, ".txcode") : undefined)', why: "Data folder under sudo" },
   { file: `${server}/persistence/Migrations.ts`, find: 'if (platform !== "darwin" && platform !== "linux") return;', count: 1, put: 'if (platform !== "linux") return;', why: "Skip the parallel database read on macOS" },
   { file: "packages/shared/src/managedPolicyFile.ts", find: '    ".t3",\n', count: 1, put: '    ".txcode",\n', why: "Data folder, for an administrator's saved policy" },
