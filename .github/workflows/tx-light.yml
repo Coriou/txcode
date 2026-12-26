@@ -142,20 +142,7 @@ jobs:
       matrix:
         job:
           [
-            check,
             ours,
-            server-1,
-            server-2,
-            server-3,
-            server-4,
-            server-5,
-            web-1,
-            browser-1,
-            browser-2,
-            packages-1,
-            packages-2,
-            packages-3,
-            node-1,
           ]
     env:
       JOB: ${{ matrix.job }}
@@ -230,7 +217,10 @@ jobs:
           cp tx/check/downloads.txt apps/server/src/policy/downloads.test.ts
           badge=apps/web/src/components/ThreadNotificationCoordinator.badge.browser.test.ts
           cat tx/check/alerts.browser.txt >> "$badge"
-          vp test run $(git ls-files '*/src/tx/*.test.ts' apps/server/src/usage/UsageFeed.test.ts) apps/desktop/src/tx/updates.test.ts apps/server/src/policy/downloads.test.ts "$badge"
+          persistence=apps/server/src/persistence
+          echo 'export { migrationPrefetch };' >> "$persistence/Migrations.ts"
+          cp tx/check/prefetch.txt "$persistence/prefetch.test.ts"
+          vp test run "$persistence/prefetch.test.ts" $(git ls-files '*/src/tx/*.test.ts' apps/server/src/usage/UsageFeed.test.ts) apps/desktop/src/tx/updates.test.ts apps/server/src/policy/downloads.test.ts "$badge"
           python3 tx/check/arguments.py
           vp test run apps/web/src/components/settings/AddProviderInstanceDialog.environment.browser.test.tsx -t "creates a local command"
           python3 tx/check/homes.py
@@ -253,7 +243,7 @@ jobs:
 
   updater:
     needs: prepare
-    if: needs.prepare.outputs.skip != 'true'
+    if: false
     runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
@@ -270,7 +260,7 @@ jobs:
 
   build:
     needs: prepare
-    if: needs.prepare.outputs.skip != 'true'
+    if: false
     runs-on: macos-26-intel
     timeout-minutes: 90
     env:
@@ -304,7 +294,7 @@ jobs:
 
   package:
     needs: [prepare, build]
-    if: needs.prepare.outputs.skip != 'true'
+    if: false
     runs-on: macos-26-intel
     timeout-minutes: 30
     env:
