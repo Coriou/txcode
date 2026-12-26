@@ -60,8 +60,7 @@ def fixture():
     att = dict(type="file", id=attachment, mimeType="text/plain", name="sample.txt", sizeBytes=6)
     with closing(sqlite3.connect(source)) as db, db:
         for table in (prefix+"messages", prefix+"turn_items", "orchestration_events"):
-            db.execute(f"""UPDATE {table} SET payload_json=json_set(payload_json,'$.attachments',json(?))
-              WHERE payload_json LIKE '%launch-check-user%'""", (json.dumps([att]),))
+            db.execute(f"UPDATE {table} SET payload_json=json_set(payload_json,'$.attachments',json(?)) WHERE payload_json LIKE '%launch-check-user%'", (json.dumps([att]),))
         db.execute(f"""INSERT INTO {prefix}turn_items SELECT 'launch-check-other-out',thread_id,NULL,NULL,NULL,NULL,NULL,2,'command_execution','completed',updated_at,
           json_set(payload_json,'$.id','launch-check-other-out','$.type','command_execution','$.ordinal',2,'$.input','list','$.output',?) FROM {prefix}turn_items
           WHERE thread_id='launch-check-other'""", ("sample output "*12000,))
@@ -93,14 +92,15 @@ def ask(*args):
 @contextmanager
 def server(bundle,reply):
     global app, home, user
-    app, home = bundle, base if bundle == old else trial
-    user = (home / dbfile).parent
+    app, home, user = (old,base,source.parent) if bundle == old else (new,trial,target.parent)
     os.environ.update(HOME=str(home),T3CODE_HOME=str(user.parent),T3CODE_TELEMETRY_ENABLED="false",T3CODE_DISABLE_AUTO_UPDATE="true")
     say("Running", packaged_manifest(app)["version"], reply)
-    turn = str(uuid.uuid4())
+    turn, now = str(uuid.uuid4()), int(time.time()*1000)
     item = dict(type="agentMessage",id=str(uuid.uuid4()),text=reply,phase="final_answer")
-    notice = dict(method="item/completed",params=dict(threadId=native,turnId=turn,item=item))
-    (work / "script").write_text(json.dumps(dict(rootThreadId=native,notifications=[notice],turnIds=[turn],recordRequests=True)))
+    def event(method,**data): return dict(method=method,params=dict(threadId=native,turnId=turn,**data))
+    notices = [event("item/started",item=dict(item,text=""),startedAtMs=now), event("item/agentMessage/delta",itemId=item["id"],delta=reply),
+               event("item/completed",item=item,completedAtMs=now+1)]
+    (work / "script").write_text(json.dumps(dict(rootThreadId=native,notifications=notices,turnIds=[turn],recordRequests=True)))
     launch = [app/"Contents/MacOS/Tx Code",app/"Contents/Resources/app.asar/apps/server/dist/bin.mjs","serve","--host","127.0.0.1","--port","4557"]
     proc = subprocess.Popen(launch,cwd=home,env=dict(os.environ,ELECTRON_RUN_AS_NODE="1"),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     try:
