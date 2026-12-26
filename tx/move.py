@@ -114,9 +114,10 @@ def inspect(data, history, proof=False, live=False):
             obj = json.loads(path.read_bytes())
             need(isinstance(obj, dict), "invalid settings")
             if name == "settings.json":
-                for scope in [obj, *(obj.get("projectSettingsOverrides") or {}).values()]:
+                for overrides in [{}, *(obj.get("projectSettingsOverrides") or {}).values()]:
+                    scope = obj | overrides
                     need((scope.get("worktreeCleanup") or {}).get("mode") == "off"
-                         and not scope.get("continueThreadsAfterServerUpdate"), "disable cleanup and retries")
+                         and scope.get("continueThreadsAfterServerUpdate") is False, "disable cleanup and retries")
     for path in (data / DB, data / "state.sqlite"):
         if path.name != DB and not path.exists():
             continue
@@ -395,7 +396,7 @@ class Move:
     def check(self):
         print(self.route, self.state["phase"], "plan", self.state["plan"])
         if self.state["phase"] != "initial":
-            print("journal", self.file)
+            print("journal", self.file, "state digest", digest(self.state))
             return
         roots = {k: self.live[k] for k in ROOTS}
         print("profile bytes, minimum free", space(self.work, sizes(inventory(roots, live=True))))
@@ -573,10 +574,10 @@ class Move:
                 self.release(slot, original / APP, "old")
                 return
             self.mark("sealed", newer=newer, later=receipt)
-            print("recovery approval", digest([s["plan"], receipt, s["receipt"]]))
+            print("recovery approval", digest(s))
             return
-        need(phase in ("sealed", "recovery incomplete") and
-             restore == digest([s["plan"], s["later"], s["receipt"]]), "fresh recovery approval required")
+        need(phase in ("sealed", "recovery incomplete") and restore == digest(s),
+             "fresh recovery approval required")
         slot = self.receive(s["receipt"])
         need(digest(self.snapshot(self.work / "newer")) == s["newer"], "later work changed")
         self.release(slot, original / APP, "old")

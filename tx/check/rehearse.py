@@ -72,6 +72,9 @@ def send(self, slot, history):
     r, w = io()
     t = time.monotonic()
     count = sum(x or 0 for x in m.sizes(m.inventory({k: slot / k for k in m.ROOTS})).values())
+    settings = json.loads((slot / "data/settings.json").read_bytes())
+    print("policy", settings.get("worktreeCleanup"), settings.get("continueThreadsAfterServerUpdate"),
+          "overrides", len(settings.get("projectSettingsOverrides", {})))
     answer = original_send(self, slot, history)
     read, written = io()
     elapsed = time.monotonic() - t
@@ -189,7 +192,7 @@ def exercise():
         execute(second, "verify", True)
         s = execute(first, "back")
         assert s["phase"] == "sealed"
-        execute(first, "back", m.digest([s["plan"], s["later"], s["receipt"]]))
+        execute(first, "back", m.digest(s))
         start(app)
         view(133, ALERTS)
         close()

@@ -42,7 +42,8 @@ def fixture(root):
                 encryptedVault=True, maintenanceApproved=True)
     (work / "host").write_text("fixture")
     (work / "plan.json").write_bytes(m.encode(plan))
-    (data / "settings.json").write_text('{"worktreeCleanup":{"mode":"off"}}')
+    (data / "settings.json").write_bytes(m.encode(dict(worktreeCleanup=dict(mode="off"),
+        continueThreadsAfterServerUpdate=False, projectSettingsOverrides=dict(example=dict(defaultAutoPull=False)))))
     (desktop / "draft").write_text("sample")
     (app / "build").write_text("old")
     db = sqlite3.connect(data / m.DB)
@@ -133,10 +134,19 @@ def run_case(root, fault):
     step("verify", True)
     step("back")
     s = m.Move(work).state
-    approval = m.digest([s["plan"], s["later"], s["receipt"]])
+    approval = m.digest(s)
     if fault == "corrupt":
         (root / "vault" / s["receipt"][0] / "files/desktop/draft").write_text("broken")
-    step("back", approval)
+    try:
+        step("back", approval)
+    except ValueError:
+        if fault == "corrupt":
+            try:
+                step("back", approval)
+                raise AssertionError("replayed restore approval")
+            except ValueError as denied:
+                assert str(denied) == "fresh recovery approval required", denied
+        raise
     assert (root / m.APP / "build").read_text() == "old"
 
 
@@ -170,6 +180,16 @@ def cases(root):
             print("rejected", path)
         item.unlink()
     assert m.inspect(data, plan["old"]["history"])
+    settings_file = data / "settings.json"
+    initial = json.loads(settings_file.read_text())
+    for unsafe in (dict(continueThreadsAfterServerUpdate=True), dict(worktreeCleanup=None)):
+        settings_file.write_bytes(m.encode(dict(initial, projectSettingsOverrides={"example": unsafe})))
+        try:
+            m.inspect(data, plan["old"]["history"])
+            raise AssertionError("unsafe override")
+        except ValueError as e:
+            assert "disable cleanup" in str(e)
+    settings_file.write_bytes(m.encode(initial))
     db = sqlite3.connect(data / m.DB)
     db.execute("INSERT INTO scheduled_tasks VALUES(1)")
     db.commit()
