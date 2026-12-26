@@ -1,0 +1,91 @@
+name: Tx migration measurement
+on:
+  push:
+    branches: [tx/light-move]
+    paths: [.github/workflows/tx-move.yml, tx/check/disk.mjs]
+
+permissions: {}
+jobs:
+  seed:
+    if: github.repository == 'Coriou/txcode'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - &source
+        name: Get the migration and the synthetic data generator
+        run: |
+          git init -q
+          git sparse-checkout set --no-cone '/*' '!/.repos/' '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
+          git fetch -q --no-tags --filter=blob:none --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          cp tx/check/disk.mjs apps/server/
+          curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/1d21b5b893669b0d0fb72f1bb9376c79de18241a/.github/tx-macos/populate.mjs" > apps/server/populate.mjs
+          echo '3f718de55767d19f3b612ed8108c54c62b74edf03c8a48b6b94a809ced423dd7  apps/server/populate.mjs' | shasum -a 256 -c -
+      - &tools
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+      - &install
+        run: vp install --frozen-lockfile --filter=t3...
+      - name: Create one schema 133 profile for both jobs
+        run: |
+          cd apps/server
+          vp exec node disk.mjs
+          cd "$RUNNER_TEMP"
+          test ! -s sample.sqlite-wal
+          gzip -1 sample.sqlite
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: synthetic-133
+          path: ${{ runner.temp }}/sample.sqlite.gz
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  migrate:
+    needs: seed
+    strategy:
+      fail-fast: false
+      matrix:
+        reader: [upstream, disabled]
+    runs-on: macos-26-intel
+    timeout-minutes: 120
+    steps:
+      - *source
+      - *tools
+      - *install
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: synthetic-133
+          path: ${{ runner.temp }}
+      - name: Measure migration wall time, process I/O and peak loss of volume space
+        env:
+          READER: ${{ matrix.reader }}
+          SQLITE_TMPDIR: ${{ runner.temp }}
+        run: |
+          cd apps/server
+          clang -x c -o io - <<'C'
+          #include <libproc.h>
+          #include <stdio.h>
+          #include <unistd.h>
+          int main(void) {
+            struct rusage_info_v2 info;
+            if (proc_pid_rusage(getppid(), RUSAGE_INFO_V2, (rusage_info_t *)&info)) return 1;
+            printf("%llu %llu\n", info.ri_diskio_bytesread, info.ri_diskio_byteswritten);
+          }
+          C
+          python3 - <<'PY'
+          import os, pathlib, shutil
+          assert shutil.disk_usage(os.environ['RUNNER_TEMP']).free > 23e9
+          p = pathlib.Path('src/persistence/Migrations.ts')
+          s = p.read_text()
+          hook = 'yield* spawner.value.spawn(readCommand(0, Math.floor(totalMemory() / 2 / MiB)));'
+          assert s.count(hook) == 1
+          s = s.replace(hook, 'console.log("dd starting", totalMemory()); ' + hook if os.environ['READER'] == 'upstream' else 'console.log("dd disabled");')
+          p.write_text(s.replace('stderr: "ignore"', 'stderr: "inherit"'))
+          PY
+          gzip -dc "$RUNNER_TEMP/sample.sqlite.gz" > "$RUNNER_TEMP/sample.sqlite"
+          sync
+          vp exec node disk.mjs
