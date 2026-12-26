@@ -13,14 +13,30 @@ function resolve(file) {
   }
 }
 
-export function protectedDatabase(file, names = [".t3", ".txcode"]) {
+export function protectedDatabase(file) {
+  return protectedFile(file, [".t3", ".txcode"]);
+}
+
+export function upstreamHome(base) {
+  const names = [".t3"];
+  return (
+    protectedFile(base, names) ||
+    protectedFile(NodePath.resolve(base, "userdata", "statev2.sqlite"), names)
+  );
+}
+
+function protectedFile(file, names) {
   const target = resolve(NodePath.resolve(file));
   const canonical = (path) => path.toLowerCase();
   for (const name of names) {
     const home = resolve(NodePath.join(NodeOS.homedir(), name));
     const data = resolve(NodePath.join(home, "userdata"));
     for (const directory of [home, data]) {
-      if (canonical(target).startsWith(canonical(directory + NodePath.sep))) return true;
+      if (
+        canonical(target) === canonical(directory) ||
+        canonical(target).startsWith(canonical(directory + NodePath.sep))
+      )
+        return true;
     }
     for (const suffix of ["", "-wal", "-shm", "-journal"]) {
       const live = resolve(NodePath.join(data, "statev2.sqlite" + suffix));
