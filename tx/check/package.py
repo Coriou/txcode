@@ -360,6 +360,16 @@ stop(new)
 
 
 if wrong == "right":
+    # Exercise both real entry points against the seeded upstream profile.
+    official = decoys[".t3"]
+    alias = work / "alias"
+    alias.symlink_to(official)
+    for target in (official, alias, alias / "new", home / ".T3"):
+        for command in ([new / "Contents/MacOS" / plist(new)["CFBundleExecutable"]],
+                        [data / "bin/t3", "--version"]):
+            result = run(*command, env=dict(os.environ, T3CODE_HOME=str(target)))
+            check(f"{command[0].name} refuses {target.name}", result.returncode == 78 and
+                  "Refusing T3CODE_HOME" in result.stderr, result.stderr[-200:])
     # Take the port immediately after exit. A collision must not prevent startup.
     with socket.socket() as previous:
         previous.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

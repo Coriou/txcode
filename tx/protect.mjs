@@ -13,10 +13,10 @@ function resolve(file) {
   }
 }
 
-export function protectedDatabase(file) {
+export function protectedDatabase(file, names = [".t3", ".txcode"]) {
   const target = resolve(NodePath.resolve(file));
   const canonical = (path) => path.toLowerCase();
-  for (const name of [".t3", ".txcode"]) {
+  for (const name of names) {
     const home = resolve(NodePath.join(NodeOS.homedir(), name));
     const data = resolve(NodePath.join(home, "userdata"));
     for (const directory of [home, data]) {

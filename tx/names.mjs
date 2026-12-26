@@ -12,6 +12,10 @@ const sqlite = "apps/server/scripts/t3-sqlite-state.ts";
 
 // prettier-ignore
 export const change = [
+  // Check before Electron acquires its profile or the CLI starts a service.
+  ...[[desktop, 'import * as MacPermissions', 'main'], [server, 'import * as NodeFS', 'bin']].map(([dir, find, entry]) => ({
+    file: `${dir}/${entry}.ts`, find, count: 1, put: `import "../../../tx/home.mjs";\n${find}`, why: "Reject an inherited upstream home"
+  })),
   // Where data lives. A wrong value opens, or starts, someone else's data.
   { file: `${desktop}/app/DesktopStatePaths.ts`, find: '".t3"', count: 1, put: '".txcode"', why: "Data folder, as the app opens it" },
   { file: `${server}/os-jank.ts`, find: '".t3"', count: 1, put: '".txcode"', why: "Data folder, as the server opens it" },
