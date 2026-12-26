@@ -1,0 +1,32 @@
+name: Isolated history trial
+on:
+  push:
+    branches: [tx/light-small]
+    paths: [.github/workflows/tx-small.yml, tx/check/small.py]
+permissions: {}
+jobs:
+  history:
+    if: github.repository == 'Coriou/txcode'
+    runs-on: macos-26-intel
+    timeout-minutes: 18
+    permissions:
+      actions: read
+    steps:
+      - name: Fetch the disposable fixture
+        run: |
+          git init -q
+          git sparse-checkout set tx/check scripts/fixtures/desktop-launch apps/server/src/provider/testFixtures
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch -q --depth=1 --no-tags --filter=blob:none origin "$GITHUB_SHA"
+          git checkout -q --detach "$GITHUB_SHA"
+      - name: Verify the Intel trial archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17894312179/zip" > "$RUNNER_TEMP/package.zip"
+          echo "28f36130a905f240cf6c8b719725924b24673f2a35c219a8205b8ac4cfe0899e  $RUNNER_TEMP/package.zip" | shasum -a 256 -c -
+          cd "$RUNNER_TEMP"
+          unzip -q package.zip
+          shasum -a 256 -c SHA256SUMS
+      - name: Open each desktop twice and check the histories
+        run: python3 -IuB tx/check/small.py "$RUNNER_TEMP"/*.dmg 0.1.18-nightly.20261226.6805 right
