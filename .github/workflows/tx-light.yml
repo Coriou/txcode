@@ -219,17 +219,7 @@ jobs:
       - if: matrix.job == 'check'
         run: |
           vp run --filter @t3tools/desktop ensure:electron
-          files="apps/web/src/components/Sidebar.tsx apps/web/src/tx/pinnedDrag*.ts tx/check/drag.mjs .github/workflows/tx-light.yml"
-          vp fmt $files
-          git diff > "$RUNNER_TEMP/format.patch"
-          pnpm exec effect-tsgo vp check --no-fmt
-          git diff --exit-code
-      - if: always() && matrix.job == 'check'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: formatting
-          path: ${{ runner.temp }}/format.patch
-          retention-days: 1
+          vp run check
       - if: matrix.job != 'check'
         run: *chromium
       - if: matrix.job == 'sidebar'
@@ -241,16 +231,15 @@ jobs:
       - if: always() && matrix.job == 'restart'
         run: |
           cd "$RUNNER_TEMP"
-          if [[ -f frames/000.png ]]; then
-            python3 -m pip install --quiet Pillow
-            python3 - <<'PY'
+          test -f frames/017.png
+          python3 -m pip install --quiet Pillow
+          python3 - <<'PY'
           from PIL import Image
           from pathlib import Path
           frames = [Image.open(path) for path in sorted(Path("frames").glob("*.png"))]
           frames[0].save("drag.gif", save_all=True, append_images=frames[1:], loop=0,
                          duration=[600] + [85] * (len(frames) - 2) + [1400])
           PY
-          fi
       - if: always() && matrix.job == 'restart'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
