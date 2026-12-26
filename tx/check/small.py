@@ -16,7 +16,7 @@ peer = repo / "apps/server/src/provider/testFixtures"
 native = json.loads((peer / "codexMultiAgentWire.json").read_text())["rootThreadId"]
 def extract():
     # Adapted from copySourceSlice. Only omit the fixture's explicitly retired helpers.
-    assert not any(os.path.lexists(str(source) + s) for s in ("-wal", "-shm", "-journal"))
+    assert not (sidecars := [s for s in ("-wal","-shm","-journal") if os.path.lexists(str(source)+s)]), sidecars
     target.parent.mkdir(parents=True, mode=0o700)
     with closing(sqlite3.connect(target.as_uri(), uri=True)) as db, db:
         q = db.execute
@@ -117,10 +117,10 @@ def search(word):
     origin = json.loads((user/"server-runtime.json").read_text())["origin"]
     payload = dict(token=token,calls=[dict(tag="orchestration.searchThreads",payload=dict(query=word))])
     answer, = json.loads(run("node",here/"rpc.mjs",origin,input=json.dumps(payload)).stdout)
-    assert any(hit["threadId"] == thread for hit in answer["value"]["matches"]), answer.get("_tag")
+    assert any(hit["threadId"] == thread and hit["source"] == "assistant" for hit in answer["value"]["matches"]), word
 fixture()
 must("git","init","-q","/tmp/t3-launch-check-workspace")
-with server(old,"first reply"):
+with server(old,"first reply apricot"):
     first = ask("thread","start","launch-check-project","apricot","--provider","codex","--model","gpt-5.4","--title","Fruit","--wait","--json")
     thread = json.loads(first)["threadId"]
     assert "first reply" in ask("thread","show",thread,"--json"), first[-500:]
@@ -131,9 +131,9 @@ original = files(base)
 extract()
 assert original == files(base)
 say("Bytes",source.stat().st_size,target.stat().st_size,"threads",len(before[1]))
-with server(new,"second reply"):
+with server(new,"second reply nectarine"):
     current = threads()
-    assert current[0] == 185 and current[1] == {k:v for k,v in before[1].items() if k not in archived}
+    assert current[0] == 185 and current[1] == {k:v for k,v in before[1].items() if k not in archived}, (current[0],len(current[1]))
     assert current[2] == {k:v for k,v in before[2].items() if not k.startswith("child-") or k.startswith("child-open")}
     search("apricot")
     assert "second reply" in (result:=ask("thread","send",thread,"nectarine","--wait","--json")), result[-500:]
