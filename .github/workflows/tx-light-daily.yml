@@ -11,6 +11,8 @@ env:
 
 jobs:
   prepare:
+    permissions:
+      actions: read
     if: github.repository == 'Coriou/txcode'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -25,6 +27,8 @@ jobs:
     steps:
       - name: Find the newest nightly and check for a previous trial
         id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           fork=$(git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/tx/light | cut -f1)
@@ -33,15 +37,19 @@ jobs:
             LC_ALL=C sort -k1,1V -k3,3 > "$RUNNER_TEMP/tags"
           read -r version upstream < <(tail -1 "$RUNNER_TEMP/tags" | awk '{print $1, $2}')
           [[ "$fork" =~ ^[0-9a-f]{40}$ && "$upstream" =~ ^[0-9a-f]{40}$ ]]
-          marker=tried-$version-$upstream-$fork
-          printf 'version=%s\nupstream=%s\nfork=%s\nmarker=%s\n' "$version" "$upstream" "$fork" "$marker" >> "$GITHUB_OUTPUT"
-          curl -fsSL --retry 3 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts?name=$marker" > "$RUNNER_TEMP/prior"
+          marker=trial-v2-$version-$upstream-$fork
+          printf 'version=%s\nupstream=%s\nfork=%s\n' "$version" "$upstream" "$fork" >> "$GITHUB_OUTPUT"
+          # Anonymous requests can hit a shared runner's API limit before the trial starts.
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$marker" > "$RUNNER_TEMP/prior"
           prior=$(jq -r '[.artifacts[] | select(.expired == false and
             .workflow_run.head_repository_id == .workflow_run.repository_id and
             (.workflow_run.head_branch == "main" or .workflow_run.head_branch == "tx/light-daily"))][0].workflow_run.id // empty' "$RUNNER_TEMP/prior")
           if [[ -n "$prior" && "$GITHUB_RUN_ATTEMPT" == 1 ]]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "$version [already tried]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$prior)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            # A discovery failure must never mark an untried pair as tried.
+            echo "marker=$marker" >> "$GITHUB_OUTPUT"
           fi
       - name: Merge in a disposable tree and check shared files
         id: merge
