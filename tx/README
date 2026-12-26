@@ -27,7 +27,9 @@ Supervised Intel update (rehearsal only)
 Use an independent Terminal with Python 3.11 or newer. Keep the two scripts
 move.py and sign.py together outside the app and both data directories.
 The app, both directories and a new private work directory (0700) must be
-on the same volume. Keep the last update's directory for the way back.
+on the same volume. Choose a non-indexed location for the work directory
+(the trial uses a .noindex suffix). Even a search indexer reading a cache
+file stops the move. Keep the last update's directory for the way back.
 Never run a second update during an unverified move. Reserve the reported
 free-space floor throughout, plus staging, migration and one full restore.
 

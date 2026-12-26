@@ -18,7 +18,7 @@ sys.argv[1:] = ["unused", "unused", "right"]
 exec((here / "package.py").read_text().split("old, new = install")[0])
 old = app = install(old_dmg, "installed").resolve()
 temp = work.parent
-vault = work / "vault"
+vault = work / "vault.noindex"
 vault.mkdir(mode=0o700)
 m.connect = local_peer
 real_quiet = m.quiet
@@ -119,7 +119,7 @@ def close():
 
 
 def plan(name, before, after, image):
-    folder = work / name
+    folder = work / (name + ".noindex")
     folder.mkdir(mode=0o700)
     row = dict(app=str(app), image=str(image), vault=str(vault), knownHosts=str(folder / "host"), host="fixture.invalid", old=before, new=after, certificate=fingerprint,
                keychain=str(chain), encryptedVault=True, readerReviewed=True, maintenanceApproved=True)
