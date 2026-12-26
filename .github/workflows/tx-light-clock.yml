@@ -9,4 +9,4 @@ on:
 permissions: {}
 jobs:
   trial:
-    uses: Coriou/txcode/.github/workflows/tx-light-daily.yml@eb80fed80b24bacac1d624b7b17b335238ac3cd1
+    uses: Coriou/txcode/.github/workflows/tx-light-daily.yml@22838cc065b12e2c95ec04cb9b6cf7d2375b19f0
