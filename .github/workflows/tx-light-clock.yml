@@ -1,9 +1,13 @@
 name: Daily Tx trial
 on:
+  push:
+    branches: [tx/light-daily]
+    paths: [.github/workflows/tx-light-clock.yml]
   schedule:
     - cron: "37 4 * * *"
   workflow_dispatch:
-permissions: {}
+permissions:
+  actions: read
 jobs:
   trial:
-    uses: Coriou/txcode/.github/workflows/tx-light-daily.yml@22838cc065b12e2c95ec04cb9b6cf7d2375b19f0
+    uses: Coriou/txcode/.github/workflows/tx-light-daily.yml@ed13cbd6ea888ed284dc9aef55445517a66fd0d0
