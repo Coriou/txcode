@@ -235,10 +235,13 @@ try {
       }
       console.log("Enter opened the second and first pins");
       const logo = page.locator('svg[aria-label="Tx"] path');
-      const path = await logo.getAttribute("d");
+      const path = await logo.first().getAttribute("d");
       NodeAssert.ok(path.endsWith("L81.565 93Z"));
-      await page.getByLabel("Settings", { exact: true }).first().click();
-      await page.getByLabel("Failure alerts").scrollIntoViewIfNeeded();
+      for (const copy of await logo.all()) NodeAssert.equal(await copy.getAttribute("d"), path);
+      await page.goto(origin + "/settings/general");
+      await page
+        .getByLabel("Failure alerts")
+        .evaluate((el) => el.scrollIntoView({ block: "center" }));
       await page.screenshot({
         path: NodePath.resolve(frames, "settings.png"),
         animations: "disabled",
