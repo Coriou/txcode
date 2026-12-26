@@ -135,9 +135,18 @@ def keychain(name):
     return path, password
 
 
+def item_names(text):
+    # A service without a text account must never borrow the next item's account.
+    pairs = []
+    for record in re.split(r"^class:", text, flags=re.M):
+        fields = dict(re.findall(r'"(svce|acct)"<blob>="(.*)"', record))
+        if "svce" in fields and "acct" in fields:
+            pairs.append((fields["svce"], fields["acct"]))
+    return sorted(pairs)
+
+
 def items(path):
-    text = must("security", "dump-keychain", path)
-    return sorted(zip(re.findall(r'"svce"<blob>="(.*)"', text), re.findall(r'"acct"<blob>="(.*)"', text)))
+    return item_names(must("security", "dump-keychain", path))
 
 
 def share(path, password, service, account, *allowed):
@@ -275,6 +284,14 @@ check("our updater script accepts it", dmg.name == f"Tx-Code-{version}-x64.dmg" 
 check("our updater script refuses another version", not accepts(OLD))
 
 say("===== the keychain item each makes by itself")
+assert item_names('''class: "genp"
+    "svce"<blob>="MetadataKeychain"
+class: "genp"
+    "acct"<blob>="account"
+    "svce"<blob>="service"
+class: "genp"
+    "acct"<blob>="unrelated"
+''') == [("service", "account")]
 names = {}
 for label, app in (("old", old), ("new", new)):
     path, _ = keychain(f"alone-{label}")
