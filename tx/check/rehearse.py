@@ -16,7 +16,7 @@ from record import record
 
 sys.argv[1:] = ["unused", "unused", "right"]
 exec((here / "package.py").read_text().split("old, new = install")[0])
-old = app = install(old_dmg, "installed").resolve()
+old = app = install(old_dmg, "installed.noindex").resolve()
 temp = work.parent
 vault = work / "vault.noindex"
 vault.mkdir(mode=0o700)
@@ -69,11 +69,19 @@ def io():
 
 def execute(folder, action, confirm=False):
     gc.collect()
-    task = m.Move(folder)
     t = time.monotonic()
-    task.run(action, task.state["plan"], confirm)
-    say(folder.name, action, "seconds", round(time.monotonic() - t, 3))
-    return task.state
+    for attempt in range(2):
+        task = m.Move(folder)
+        try:
+            task.run(action, task.state["plan"], confirm)
+        except ValueError as error:
+            if attempt or str(error) != "Close other programs and shells using these files. Wait for Spotlight to finish.":
+                raise
+            say(folder.name, action, "reader stopped the rehearsal, repeat the same command after 10 s")
+            time.sleep(10)
+        else:
+            say(folder.name, action, "seconds", round(time.monotonic() - t, 3))
+            return task.state
 
 
 def send(self, slot, history):
@@ -220,8 +228,6 @@ assert b'latest-in-wal' not in db.read_bytes()
                 execute(folder, "swap")
             view(185, ALERTS)
             execute(folder, "verify", True)
-            if folder == first:
-                close()
         changed = dict(ALERTS, notifyOnFailure=False)
         page("window.txAlerts.set(" + json.dumps(changed) + ")")
         assert page("window.txAlerts.get()") == changed
