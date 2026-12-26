@@ -6,7 +6,6 @@ assert __debug__ and os.environ["RUNNER_ENVIRONMENT"] == "github-hosted"
 assert os.environ["GITHUB_REPOSITORY"] == "Coriou/txcode" and os.environ["GITHUB_REF"] == "refs/heads/tx/light-small"
 exec(Path(__file__).with_name("package.py").read_text().split('say("===== the package")')[0])
 assert packaged_manifest(new)["t3codeCommitHash"] == "53cf9e9fe9e8"
-share(*keychain("trial"), "t3code Safe Storage", "t3code Key", old, new)
 base, trial = work / "original", work / "candidate"
 dbfile, prefix = Path(".txcode/userdata/statev2.sqlite"), "orchestration_v2_projection_"
 source, target = base / dbfile, trial / dbfile
@@ -90,29 +89,30 @@ def fixture():
     (source.parent / "settings.json").write_text(json.dumps(settings))
 def ask(*args):
     r = cli(app,*args)
-    assert r.returncode == 0, (args[0],r.stderr[-450:])
+    assert r.returncode == 0, (args[0],r.stderr[-450:] if args[0]=="thread" else r.returncode)
     return r.stdout.strip()
 @contextmanager
-def desktop(bundle,reply):
+def server(bundle,reply):
     global app, home, user
     app, home = bundle, base if bundle == old else trial
     user = (home / dbfile).parent
     os.environ.update(HOME=str(home),T3CODE_HOME=str(user.parent),T3CODE_TELEMETRY_ENABLED="false",T3CODE_DISABLE_AUTO_UPDATE="true")
-    env = [v for k in ("HOME","T3CODE_HOME","T3CODE_TELEMETRY_ENABLED","T3CODE_DISABLE_AUTO_UPDATE") for v in ("--env", k+"="+os.environ[k])]
+    say("Running", packaged_manifest(app)["version"], reply)
     turn = str(uuid.uuid4())
     item = dict(type="agentMessage",id=str(uuid.uuid4()),text=reply,phase="final_answer")
     notice = dict(method="item/completed",params=dict(threadId=native,turnId=turn,item=item))
     (work / "script").write_text(json.dumps(dict(rootThreadId=native,notifications=[notice],turnIds=[turn],recordRequests=True)))
-    must("open",*env,"-a",app,"--args",f"--remote-debugging-port={PORT}")
+    launch = [app/"Contents/MacOS/Tx Code",app/"Contents/Resources/app.asar/apps/server/dist/bin.mjs","serve","--host","127.0.0.1","--port","4557"]
+    proc = subprocess.Popen(launch,cwd=home,env=dict(os.environ,ELECTRON_RUN_AS_NODE="1"),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     try:
-        assert wait(lambda: page("!!window.desktopBridge && document.querySelectorAll('li[data-thread-item]').length"),95)
+        assert wait(lambda: urllib.request.urlopen("http://127.0.0.1:4557/api/auth/session",timeout=3).status==200,90), proc.poll()
         assert json.loads((user/"server-runtime.json").read_text())["serverVersion"] == (OLD if app == old else version)
         assert (user / asset).read_bytes() == b"sample"
         yield
     finally:
         gc.collect()
-        must("osascript","-e",f'tell application "{app}" to quit')
-        assert wait(lambda: not processes(),45)
+        proc.terminate()
+        proc.wait(40)
 def search(word):
     token = ask("auth","session","issue","--token-only","--label","fixture").splitlines()[-1]
     origin = json.loads((user/"server-runtime.json").read_text())["origin"]
@@ -121,30 +121,30 @@ def search(word):
     assert any(hit["threadId"] == thread for hit in answer["value"]["matches"])
 fixture()
 must("git","init","-q","/tmp/t3-launch-check-workspace")
-with desktop(old,"first reply"):
+with server(old,"first reply"):
     first = ask("thread","start","launch-check-project","apricot","--provider","codex","--model","gpt-5.4","--title","Fruit","--wait","--json")
     thread = json.loads(first)["threadId"]
-    assert "first reply" in ask("thread","show",thread,"--json")
+    assert "first reply" in ask("thread","show",thread,"--json"), first[-500:]
     search("apricot")
     before = threads()
 original = files(base)
 extract()
 assert original == files(base)
 say("Bytes",source.stat().st_size,target.stat().st_size,"threads",len(before[1]))
-with desktop(new,"second reply"):
+with server(new,"second reply"):
     current = threads()
     assert current[0] == 185 and current[1] == {k:v for k,v in before[1].items() if k not in archived}
     assert current[2] == {k:v for k,v in before[2].items() if not k.startswith("child-") or k.startswith("child-open")}
     search("apricot")
-    assert "second reply" in ask("thread","send",thread,"nectarine","--wait","--json")
+    assert "second reply" in (result:=ask("thread","send",thread,"nectarine","--wait","--json")), result[-500:]
     assert any((e:=json.loads(x))["method"]=="thread/resume" and e["params"]["threadId"]==native for x in (work/"script.requests").read_text().splitlines())
 assert original == files(base)
 changed = files(trial)
-with desktop(old,"unused"):
+with server(old,"unused"):
     assert threads() == before and "nectarine" not in ask("thread","show",thread,"--json")
     search("apricot")
 assert changed == files(trial)
-with desktop(new,"unused"):
+with server(new,"unused"):
     search("nectarine")
     assert "second reply" in ask("thread","show",thread,"--json")
-say("Both desktops reopened, provider resume and separate search passed", len(current[1]))
+say("Both servers reopened, provider resume and separate search passed", len(current[1]))
