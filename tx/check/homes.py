@@ -19,7 +19,17 @@ with tempfile.TemporaryDirectory() as home:
         linked = root / (folder + "-link")
         (linked / "userdata").mkdir(parents=True)
         (linked / "userdata/statev2.sqlite").hardlink_to(database)
-        for target in (real, alias, linked):
+        targets = [real, alias, linked]
+        for suffix in ("-wal", "-shm", "-journal"):
+            original = database.with_name(database.name + suffix)
+            original.write_bytes(b"untouched")
+            for kind in ("hardlink_to", "symlink_to"):
+                target = root / (folder + suffix + kind)
+                sidecar = target / ("userdata/statev2.sqlite" + suffix)
+                sidecar.parent.mkdir(parents=True)
+                getattr(sidecar, kind)(original)
+                targets.append(target)
+        for target in targets:
             for script, args in (
                 ("migrate-dev-db", ["--source", source, "--base-dir", target]),
                 ("migrate-dev-db", ["--drop-resumable", target / "userdata/statev2.sqlite"]),
@@ -29,4 +39,5 @@ with tempfile.TemporaryDirectory() as home:
                                       env=dict(os.environ, HOME=home), capture_output=True, text=True, timeout=60)
                 assert done.returncode and "Refusing to" in done.stderr + done.stdout, (target, script, done.stderr[-800:])
                 assert database.read_bytes() == b"untouched"
+                assert all(file.read_bytes() == b"untouched" for file in database.parent.iterdir())
                 print("refused", script, args[0], target.name)

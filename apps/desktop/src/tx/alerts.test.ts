@@ -73,6 +73,26 @@ it.layer(NodeServices.layer)("alert choices", (it) => {
     }),
   );
 
+  it.effect("resumes from the synced copy even after updating the older settings", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const backup = path.join(dir, "client-settings.before-alerts.json");
+      const source = path.join(dir, "client-settings.json");
+      const old = JSON.stringify({ notifyOnFailure: true, notificationMode: "off" });
+      yield* fs.writeFileString(backup, old);
+      yield* fs.writeFileString(source, old);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const app = yield* start(dir);
+        assert.include(yield* app.get, { notifyOnFailure: true });
+        assert.equal(yield* fs.readFileString(backup), old);
+        assert.equal(JSON.parse(yield* fs.readFileString(source)).notificationMode, "notifications");
+        yield* fs.remove(path.join(dir, ALERTS_FILE_NAME));
+      }
+    }),
+  );
+
   it.effect("start empty without older settings", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

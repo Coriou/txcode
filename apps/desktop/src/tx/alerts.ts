@@ -29,32 +29,31 @@ export const installAlerts = Effect.fn("desktop.tx.installAlerts")(function* () 
   const save = (choices: Choices) =>
     writeFileStringAtomically({ filePath, contents: JSON.stringify(choices) });
 
-  // Publish a complete copy exclusively, before exposing either writer to a window.
-  let current = yield* Effect.scoped(
-    Effect.gen(function* () {
-      const stored = yield* fs.exists(filePath);
-      if (!(yield* fs.exists(backup))) {
-        const source = (yield* fs.exists(clientSettingsPath)) ? clientSettingsPath : filePath;
-        if (!stored && source === filePath) return defaults;
-        const temp = yield* fs.makeTempFileScoped({ directory: stateDir });
-        yield* fs.copyFile(source, temp);
-        yield* fs.chmod(temp, 0o600);
-        yield* fs.link(temp, backup);
-        if (!stored) {
-          const imported = migrate(yield* fs.readFileString(backup));
-          if (!imported) return null;
-          if (imported.settings)
-            yield* writeFileStringAtomically({
-              filePath: clientSettingsPath,
-              contents: imported.settings,
-            });
-          yield* save(imported.choices);
-          return imported.choices;
-        }
-      }
-      return stored ? readChoices(yield* fs.readFileString(filePath)) : null;
-    }),
-  );
+  // The desktop holds the instance lock. The durable copy also resumes an interrupted import.
+  let current = yield* Effect.gen(function* () {
+    const stored = yield* fs.exists(filePath);
+    if (!(yield* fs.exists(backup))) {
+      const source = (yield* fs.exists(clientSettingsPath)) ? clientSettingsPath : filePath;
+      if (!stored && source === filePath) return defaults;
+      const contents = yield* fs.readFileString(source);
+      yield* writeFileStringAtomically({ filePath: backup, contents });
+    }
+    if (stored) return readChoices(yield* fs.readFileString(filePath));
+    const original = yield* fs.readFileString(backup);
+    const imported = migrate(original);
+    if (!imported) return null;
+    const client = (yield* fs.exists(clientSettingsPath))
+      ? yield* fs.readFileString(clientSettingsPath)
+      : undefined;
+    if (client !== original && client !== imported.settings) return null;
+    if (imported.settings && client === original)
+      yield* writeFileStringAtomically({
+        filePath: clientSettingsPath,
+        contents: imported.settings,
+      });
+    yield* save(imported.choices);
+    return imported.choices;
+  });
   yield* ipc.handleSync({
     channel: GET_ALERTS_CHANNEL,
     handler: () => Effect.sync(() => current ?? backup),

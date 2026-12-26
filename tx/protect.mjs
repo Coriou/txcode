@@ -15,15 +15,24 @@ function resolve(file) {
   }
 }
 
+const suffixes = ["", "-wal", "-shm", "-journal"];
+
+function protectedSet(file, names) {
+  return suffixes.some((suffix) => protectedFile(file + suffix, names));
+}
+
 export function protectedDatabase(file) {
-  return protectedFile(file, [".t3", ".txcode"]);
+  return protectedSet(file, [".t3", ".txcode"]);
 }
 
 export function guardHome(input) {
   const base = NodePath.resolve(input.replace(/^~(?=[/\\])/, () => NodeOS.homedir()));
   if (
-    ["", "userdata", "dev", "userdata/statev2.sqlite", "dev/statev2.sqlite"].some((part) =>
-      protectedFile(NodePath.join(base, part), [".t3"]),
+    protectedFile(base, [".t3"]) ||
+    ["userdata", "dev"].some(
+      (part) =>
+        protectedFile(NodePath.join(base, part), [".t3"]) ||
+        protectedSet(NodePath.join(base, part, "statev2.sqlite"), [".t3"]),
     )
   ) {
     console.error("Refusing to use T3 Code data. Choose a separate folder for Tx Code.");
@@ -45,7 +54,7 @@ function protectedFile(file, names) {
       )
         return true;
     }
-    for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+    for (const suffix of suffixes) {
       const live = resolve(NodePath.join(data, "statev2.sqlite" + suffix));
       if (canonical(target) === canonical(live)) return true;
       const stat = NodeFS.statSync(live, { throwIfNoEntry: false, bigint: true });

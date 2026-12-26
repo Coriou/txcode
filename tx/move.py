@@ -2,6 +2,7 @@
 Review the pinned plan and read the recovery procedure before authorizing a step.
 """
 import argparse
+from contextlib import closing
 import ctypes
 import datetime
 import fcntl
@@ -29,19 +30,15 @@ CHUNK = 256 * 1024
 RATE = 20_000_000
 FLOOR = 65_000_000_000
 
-
 def need(ok, reason):
     if not ok:
         raise ValueError(reason)
 
-
 def encode(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode() + b"\n"
 
-
 def digest(value):
     return hashlib.sha256(encode(value)).hexdigest()
-
 
 def sync(path):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
@@ -52,7 +49,6 @@ def sync(path):
     finally:
         os.close(fd)
 
-
 def store(path, value):
     tmp = path.with_suffix("." + secrets.token_hex(8))
     with tmp.open("xb") as f:
@@ -61,28 +57,30 @@ def store(path, value):
     tmp.replace(path)
     sync(path.parent)
 
-
 def private(folder):
     s = folder.lstat()
     need(folder.resolve(strict=True) == folder and stat.S_ISDIR(s.st_mode)
          and s.st_uid == os.getuid() and stat.S_IMODE(s.st_mode) == 0o700, "need private directory")
 
-
-def inventory(roots, live=False):
+def inventory(roots, issues=None, raw=False):
     found = {}
     def visit(path, key):
         s = path.lstat()
-        if live and stat.S_ISLNK(s.st_mode) and path.name.startswith("Singleton"):
-            return
-        need(s.st_dev == device and s.st_uid == os.getuid(), "foreign data")
         directory = stat.S_ISDIR(s.st_mode)
-        need(directory or stat.S_ISREG(s.st_mode) and s.st_nlink == 1, "link or special file")
-        need(not path.name.startswith(".v2-import-"), "unfinished import")
-        if not live:
-            need(not path.name.endswith("-journal") or not s.st_size, "unexpected journal")
+        if not (directory or stat.S_ISREG(s.st_mode) and s.st_nlink == 1):
+            if issues is not None:
+                if not (path.name.startswith("Singleton") and stat.S_ISLNK(s.st_mode)):
+                    issues.add("Detach linked speech models in Settings. Disconnect other links and special files.")
+                return
+            raise ValueError("link or special file")
+        need(s.st_dev == device and s.st_uid == os.getuid(), "foreign data")
+        if not raw:
+            need(not path.name.startswith(".v2-import-"), "Finish the interrupted import.")
+            need(not path.name.endswith("-journal") or not s.st_size, "Resolve the unfinished journal.")
             if path.name.endswith(("-wal", "-shm")):
-                need(path.with_name(path.name[:-4]).is_file(), "orphan sidecar")
-        found[key] = [None if directory else s.st_size, s.st_ino, s.st_mtime_ns, s.st_ctime_ns]
+                need(path.with_name(path.name[:-4]).is_file(), "Resolve the orphan sidecar.")
+        # Moving and locking the two top directories changes their ctime.
+        found[key] = [None if directory else s.st_size, s.st_ino, s.st_mtime_ns, s.st_ctime_ns if "/" in key else 0]
         if directory:
             for child in path.iterdir():
                 visit(child, key + "/" + child.name)
@@ -90,75 +88,73 @@ def inventory(roots, live=False):
         need(root.resolve(strict=True) == root and root.is_dir(), "unexpected home")
         device = root.stat().st_dev
         visit(root, name)
-    need(found["data/" + DB][0], "no V2 database")
     return found
-
 
 def sizes(entries):
     return {k: v[0] for k, v in entries.items()}
 
+def space(folder, total, plan, returning=False, reserved=0):
+    # 25 GB reserve, one restore, and on the way out 2 GB staging plus twice the measured migration peak.
+    minimum = total + (25_000_000_000 if returning else 32_480_000_000)
+    floor = max(plan.get("minimumFree", FLOOR), -(-minimum // 10**9) * 10**9)
+    print("profile bytes, minimum free", total, floor)
+    need(shutil.disk_usage(folder).free + reserved >= floor, f"Free space until {floor} bytes are available.")
+    return floor
 
-def space(folder, entries, incoming=False):
-    total = sum(v or 0 for v in entries.values())
-    floor = max(FLOOR, (total + 500_000_000) * 31 // 10 + 2_000_000_000)
-    floor += total if incoming else 0
-    need(shutil.disk_usage(folder).free >= floor, f"need {floor} free bytes")
-    return total, floor
-
-
-def inspect(data, history, proof=False, live=False):
-    for name in ("settings.json", "tx-alerts.json", "client-settings.json", "desktop-settings.json", "connection-catalog.json"):
-        path = data / name
-        if name == "settings.json":
-            need(path.is_file(), "explicit cleanup policy required")
-        if path.exists():
-            obj = json.loads(path.read_bytes())
-            need(isinstance(obj, dict), "invalid settings")
-            if name == "settings.json":
-                for overrides in [{}, *(obj.get("projectSettingsOverrides") or {}).values()]:
-                    scope = obj | overrides
-                    need((scope.get("worktreeCleanup") or {}).get("mode") == "off"
-                         and scope.get("continueThreadsAfterServerUpdate") is False, "disable cleanup and retries")
+def inspect(data, history, issues=None, live=False, proof=False):
+    errors = set() if issues is None else issues
+    settings = data / "settings.json"
+    obj = json.loads(settings.read_bytes()) if settings.is_file() else {}
+    for overrides in [{}, *(obj.get("projectSettingsOverrides") or {}).values()]:
+        scope = obj | overrides
+        if (scope.get("worktreeCleanup") or {}).get("mode") != "off" or any(
+                v for k, v in (scope.get("storageCleanup") or {}).items() if k != "worktreeKeepWhen"):
+            errors.add("Turn off worktree cleanup and storage retention, including project overrides.")
+        if scope.get("continueThreadsAfterServerUpdate") is not False or scope.get("autoResumeLimitedThreads"):
+            errors.add("Turn off update retries and usage-limit resumes, including project overrides.")
+    for name in ("tx-alerts.json", "client-settings.json", "desktop-settings.json", "connection-catalog.json"):
+        if (data / name).exists():
+            need(isinstance(json.loads((data / name).read_bytes()), dict), "Check " + name)
     for path in (data / DB, data / "state.sqlite"):
-        if path.name != DB and not path.exists():
+        if not path.exists() and path.name != DB:
             continue
-        wal, shm = [path.with_name(path.name + s) for s in ("-wal", "-shm")]
-        active = wal.exists() and wal.stat().st_size
-        need(not active or proof or live and shm.exists(), "WAL requires full backup")
-        if proof and active:
-            with shm.open("rb") as index, wal.open("rb") as log:
-                head, header = index.read(48), log.read(32)
-            frames = int.from_bytes(head[16:20], "little")
-            page = int.from_bytes(header[8:12], "big")
-            need(frames and head[32:40] == header[16:24] and active == 32 + frames * (page + 24),
-                 "stale or incomplete WAL")
-            shm.unlink()  # only the disposable remote restore
-        options = "mode=rw" if proof else "mode=ro" + ("" if active else "&immutable=1")
-        db = sqlite3.connect(path.as_uri() + "?" + options, uri=True, timeout=1)
-        try:
+        wal = path.with_name(path.name + "-wal")
+        if wal.exists():
+            need(live and path.with_name(path.name + "-shm").is_file(), "Unclosed database. Reopen Tx Code and quit cleanly.")
+        uri = path.as_uri() + ("?mode=ro" if live and wal.exists() else "?mode=ro&immutable=1")
+        with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
+            db.execute("BEGIN")
             if proof:
-                if active:
-                    need(db.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone() == (0, frames, frames),
-                         "unmatched WAL")
                 need(db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
                      and not db.execute("PRAGMA foreign_key_check").fetchone(), "database check failed")
-            if path.name == DB:
-                rows = db.execute("SELECT migration_id,name FROM effect_sql_migrations ORDER BY migration_id")
-                need([list(r) for r in rows] == history, "unexpected migration history")
-                for table, where in (
-                    ("scheduled_tasks", "enabled != 0"),
-                    ("orchestration_v2_projection_runs", "status IN ('queued','preparing','starting','running','waiting')"),
-                    ("orchestration_v2_projection_subagents", """origin='app_owned' AND
-                     (status NOT IN ('completed','failed','cancelled','interrupted') OR
-                      coalesce(completion_delivery_state,'') NOT IN ('acknowledged','delivered','disposed'))"""),
-                    ("orchestration_v2_effect_outbox", "status IN ('pending','running')")):
-                    need(not db.execute(f"SELECT 1 FROM {table} WHERE {where} LIMIT 1").fetchone(), "pending work")
-                recent = db.execute("SELECT event_id FROM orchestration_events ORDER BY sequence DESC LIMIT 10")
-                evidence = digest(list(recent))
-        finally:
-            db.close()
-    return evidence
-
+            if path.name != DB:
+                continue
+            rows = db.execute("SELECT migration_id,name FROM effect_sql_migrations ORDER BY migration_id")
+            need([list(r) for r in rows] == history, "unexpected migration history")
+            for table, where, action in (
+                ("scheduled_tasks", "enabled != 0", "Pause schedules"),
+                ("workflow_runs", "ended_at IS NULL", "Finish workflows"),
+                ("orchestration_v2_projection_threads", "deleted_at IS NULL AND json_extract(payload_json,'$.limitRecovery.autoResume')=1", "Cancel automatic resumes"),
+                ("orchestration_v2_projection_runs", "status IN ('queued','preparing','starting','running','waiting')", "Finish runs or recover stale ones"),
+                ("orchestration_v2_projection_subagents", """origin='app_owned' AND
+                 (status NOT IN ('completed','failed','cancelled','interrupted') OR
+                  coalesce(completion_delivery_state,'') NOT IN ('acknowledged','delivered','disposed'))""", "Finish children and collect results"),
+                ("orchestration_v2_effect_outbox", "status IN ('pending','running')", "Finish pending deliveries")):
+                pending = db.execute(f"SELECT count(*) FROM {table} WHERE {where}").fetchone()[0]
+                if pending:
+                    errors.add(f"{action} ({pending}).")
+            h = hashlib.sha256()
+            counts = [db.execute("SELECT max(sequence) FROM orchestration_events").fetchone()[0]]
+            for table, key in (("orchestration_events", "event_id"), ("orchestration_v2_projection_threads", "thread_id"),
+                               ("orchestration_v2_projection_messages", "message_id")):
+                count = 0
+                for count, row in enumerate(db.execute(f"SELECT {key},rowid FROM {table} ORDER BY {key}"), 1):
+                    h.update(encode(row))
+                counts.append(count)
+                h.update(encode(count))
+    if issues is None:
+        need(not errors, "\n".join(sorted(errors)))
+    return counts + [h.hexdigest()]
 
 def transfer(layout, source, target, tick=None):
     """A closed list of files. No extract, path from a shell, or second source reader."""
@@ -175,12 +171,16 @@ def transfer(layout, source, target, tick=None):
         need(root in ROOTS and all(p not in ("", ".", "..") for p in parts), "unsafe member")
         if size is None:
             if isinstance(target, Path):
-                (target / key).mkdir()
+                folder = target / key
+                folder.mkdir(exist_ok=True)
+                need(folder.resolve(strict=True) == folder, "unexpected link")
             continue
         need(parts and isinstance(size, int) and size >= 0, "invalid length")
         h = hashlib.sha256()
         reader = open(source / key, "rb", buffering=0, opener=regular) if isinstance(source, Path) else source
-        writer = (target / key).open("xb") if isinstance(target, Path) else target
+        writer = open(target / key, "a+b", opener=regular) if isinstance(target, Path) else target
+        if writer is not target:
+            writer.seek(0)
         try:
             while size:
                 n = min(CHUNK, size)
@@ -191,7 +191,10 @@ def transfer(layout, source, target, tick=None):
                 need(len(block) == n, "short input")
                 h.update(block)
                 if writer:
-                    need(writer.write(block) == n, "short output")
+                    prefix = writer.read(n) if writer is not target else b""
+                    need(block.startswith(prefix), "partial restore differs")
+                    if len(prefix) < n:
+                        need(writer.write(block[len(prefix):]) == n - len(prefix), "short output")
                 size -= n
             if reader is not source:
                 need(not reader.read(1), "source grew")
@@ -209,7 +212,6 @@ def transfer(layout, source, target, tick=None):
         sync(target)
     return digest([layout, hashes])
 
-
 def peer(vault, ticket, operation):
     os.umask(0o077)
     private(vault)
@@ -220,26 +222,25 @@ def peer(vault, ticket, operation):
     if operation == "put":
         path.mkdir()
         archive.mkdir()
-        layout, history = json.loads(origin.readline(64 << 20))
+        layout, witness = json.loads(origin.readline(64 << 20))
         need(shutil.disk_usage(path).free > 2.2 * sum(n or 0 for n in layout.values()) + 2e9, "vault full")
         signature = transfer(layout, origin, archive)
-        out.write(encode(signature))
-        out.flush()
-        need(origin.readline(10) == b"prove\n", "unconfirmed stream")
+        need(origin.readline(100) == encode(signature), "unconfirmed stream")
         scratch = path / "proof"
         scratch.mkdir()
         need(signature == transfer(layout, archive, scratch) == transfer(layout, scratch, None), "restore mismatch")
-        events = inspect(scratch / "data", history, proof=True)
-        out.write(encode(events))
+        if witness:
+            history, before = witness
+            need(inspect(scratch / "data", history, proof=True) == before, "history changed before backup")
+        out.write(encode(signature))
         out.flush()
-        need(origin.readline(100) == encode(signature), "backup rejected")
-        store(path / "complete", [layout, signature, events])
+        need(origin.readline(10) == b"commit\n", "backup rejected")
+        store(path / "complete", [layout, signature])
         sync(vault)
     else:
-        layout, signature, events = json.loads((path / "complete").read_bytes())
-        out.write(encode([layout, signature, events]))
+        layout, signature = json.loads((path / "complete").read_bytes())
+        out.write(encode([layout, signature]))
         need(transfer(layout, archive, out) == signature, "archive changed")
-
 
 def destination(plan):
     need(re.fullmatch(r"[a-zA-Z0-9_][\w.@-]*", plan["host"]) and Path(plan["vault"]).is_absolute(),
@@ -247,7 +248,6 @@ def destination(plan):
     hosts = Path(plan["knownHosts"])
     need(hosts.resolve(strict=True) == hosts and hosts.is_file() and hosts.stat().st_size
          and not (hosts.stat().st_mode & 0o022), "private host pin required")
-
 
 def connect(plan, ticket, operation):
     destination(plan)
@@ -257,7 +257,6 @@ def connect(plan, ticket, operation):
                      "-oStrictHostKeyChecking=yes", "-oUserKnownHostsFile=" + plan["knownHosts"],
                      "-oGlobalKnownHostsFile=/dev/null", plan["host"], remote], stdin=sp.PIPE, stdout=sp.PIPE)
 
-
 def exchange(left, right):
     # RENAME_SWAP is one same-volume operation, even for nonempty directories.
     libc = ctypes.CDLL(None, use_errno=True)
@@ -266,14 +265,20 @@ def exchange(left, right):
     for folder in (left.parent, right.parent):
         sync(folder)
 
-
-def quiet(paths):
-    need("net.coriou.txcode.service" not in sp.check_output(["launchctl", "list"], text=True, timeout=10),
-         "unload service first")
+def quiet(paths, issues=None):
+    errors = set() if issues is None else issues
+    if "net.coriou.txcode.service" in sp.check_output(["launchctl", "list"], text=True, timeout=10):
+        errors.add("Unload the Tx Code service.")
     for path in paths:
-        job = sp.run(["/usr/sbin/lsof", "-nP", "-p", f"^{os.getpid()}", "+D", path], capture_output=True, timeout=30)
-        need(job.returncode == 1 and not (job.stdout or job.stderr), "open handles or uncertain scan")
-
+        job = sp.run(["/usr/sbin/lsof", "-nP", "-Fc", "-p", f"^{os.getpid()}", "+D", path],
+                     capture_output=True, text=True, timeout=30)
+        names = [x[1:] for x in job.stdout.splitlines() if x.startswith("c")]
+        if issues is not None and names and all(x.startswith("Tx Code") for x in names) and not job.stderr:
+            continue
+        if job.returncode != 1 or job.stdout or job.stderr:
+            errors.add("Close other programs and shells using these files. Wait for Spotlight to finish.")
+    if issues is None:
+        need(not errors, "\n".join(errors))
 
 def quit_app(app):
     script = """ObjC.import('AppKit')
@@ -292,7 +297,6 @@ def quit_app(app):
     }"""
     sp.run(["osascript", "-l", "JavaScript", "-", app], input=script, text=True, check=True, timeout=70)
 
-
 def identity(app, record, fingerprint, staged=False):
     import sign
     need(app.name == APP and app.resolve(strict=True) == app, "unexpected bundle path")
@@ -307,20 +311,18 @@ def identity(app, record, fingerprint, staged=False):
     for path in app.rglob("*"):
         need(not path.name.endswith("app-update.yml") and
              (not path.is_symlink() or path.resolve(strict=True).is_relative_to(app)), "feed or external link")
+    if not staged and "legacyCDHash" not in record:
+        return sign.verify(app, fingerprint, commit)
     sign.check_build(app, fingerprint, commit)
     if not staged:
-        if record.get("legacyCDHash") and version == "0.1.16-nightly.20261209.5954":
-            sp.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
-            result = sp.run(["codesign", "-dvvv", app], capture_output=True, check=True, text=True)
-            need(re.search(r"^CDHash=(\w+)$", result.stderr, re.M)[1] == record["legacyCDHash"], "wrong original")
-        else:
-            sign.verify(app, fingerprint, commit)
-
+        need(version == "0.1.16-nightly.20261209.5954", "wrong original version")
+        sp.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+        result = sp.run(["codesign", "-dvvv", app], capture_output=True, check=True, text=True)
+        need(re.search(r"^CDHash=(\w+)$", result.stderr, re.M)[1] == record["legacyCDHash"], "wrong original")
 
 def check_image(plan):
     with Path(plan["image"]).open("rb") as f:
         need(hashlib.file_digest(f, "sha256").hexdigest() == plan["new"]["dmg"], "wrong image")
-
 
 def stage(work, plan):
     import sign
@@ -339,7 +341,6 @@ def stage(work, plan):
         app.chmod(0)
     finally:
         sp.run(["security", "lock-keychain", plan["keychain"]], check=True, timeout=15)
-
 
 def route(plan):
     old, new = plan["old"], plan["new"]
@@ -395,55 +396,91 @@ class Move:
         identity(app, self.plan[which], self.plan["certificate"])
 
     def check(self):
-        print(self.route, self.state["phase"], "plan", self.state["plan"])
-        if self.state["phase"] != "initial":
-            print("journal", self.file, "state digest", digest(self.state))
-            return
+        print(self.route, self.state["phase"], "plan", self.state["plan"], "state", digest(self.state))
+        issues = set()
         roots = {k: self.live[k] for k in ROOTS}
-        print("profile bytes, minimum free", space(self.work, sizes(inventory(roots, live=True))))
+        entries = inventory(roots, issues)
+        try:
+            space(self.work, sum(n or 0 for n in sizes(entries).values()), self.plan)
+        except ValueError as error:
+            issues.add(str(error))
+        quiet(self.live.values(), issues)
+        evidence = inspect(roots["data"], self.plan["old"]["history"], issues, live=True)
+        need(not issues, "\n".join(sorted(issues)))
         if self.route == "full":
             destination(self.plan)
         self.verify_app(self.live[APP], "old")
         check_image(self.plan)
-        need(self.plan["maintenanceApproved"] is True and self.plan["encryptedVault"] is True
-             and self.plan["readerReviewed"] is True, "missing clearance")
+        need(all(self.plan[k] is True for k in ("maintenanceApproved", "encryptedVault", "readerReviewed")), "missing clearance")
+        return evidence
 
-    def hold(self, name):
-        slot = self.work / name
-        slot.mkdir()
-        for key in self.live:
-            (slot / key).mkdir(mode=0o200)  # allow the parent change, deny traversal
-        self.mark("closing " + name)
-        quit_app(self.live[APP])
-        quiet(self.live.values())
-        time.sleep(1)
-        quiet(self.live.values())
-        self.verify_app(self.live[APP], "old" if name == "original" else "new")
-        self.mark("blocking " + name, guards={k: (slot / k).stat().st_ino for k in self.live},
-                  originals={k: p.stat().st_ino for k, p in self.live.items()})
-        self.live[APP].chmod(0o200)
-        for key, path in self.live.items():
-            exchange(path, slot / key)
-        return slot
-
-    def blocked(self):
+    def snapshot(self, slot):
         for key, path in self.live.items():
             need(path.stat().st_ino == self.state["guards"][key] and stat.S_IMODE(path.stat().st_mode) == 0o200,
                  "maintenance lock changed")
-
-    def snapshot(self, slot):
-        self.blocked()
         roots = {k: slot / k for k in ROOTS}
         quiet(roots.values())
-        entries = inventory(roots)
-        space(slot, sizes(entries))
-        return entries
+        return inventory(roots, raw=slot.name == "newer")
 
-    def send(self, slot, history):
+    def exchange(self, phase, data, app, stamp):
+        peers = {APP: app, **{k: data / k for k in ROOTS}}
+        pairs = {k: [str(p), self.live[k].stat().st_ino, p.stat().st_ino] for k, p in peers.items()}
+        sync(data)
+        self.mark(phase, pairs=pairs, stamp=stamp)
+        self.finish()
+
+    def finish(self):
+        s = self.state
+        mode, name = s["phase"].split()
+        pending = []
+        for k, (other, before, after) in s["pairs"].items():
+            a, b = self.live[k], Path(other)
+            actual = a.lstat().st_ino, b.lstat().st_ino
+            need(actual in ((before, after), (after, before)), "unexpected exchange partner")
+            if actual == (before, after):
+                pending.append((a, b))
+            for path in (a, b):
+                path.chmod(0o200)  # allow rename across parents, deny traversal
+        for a, b in pending:
+            exchange(a, b)
+        roots = {k: self.work / name / k if mode == "holding" else self.live[k] for k in ROOTS}
+        for path in roots.values():
+            path.chmod(0o700)
+        if mode == "holding":
+            return self.mark("held " + name, guards={k: v[2] for k, v in s["pairs"].items()})
+        quiet(roots.values())
+        need(digest(inventory(roots)) == s["stamp"], "changed during exchange")
+        app = self.live[APP]
+        app.chmod(0o755)
+        self.verify_app(app, name)
+        self.mark("possible migration" if name == "new" else "returned")
+
+    def hold(self, name):
+        app = self.live[APP]
+        slot = self.work / name
+        quit_app(app)
+        quiet(self.live.values())
+        time.sleep(1)
+        quiet(self.live.values())
+        raw = name == "newer"
+        self.verify_app(app, "new" if raw else "old")
+        if not raw and any((self.live["data"] / (db + "-wal")).exists() for db in (DB, "state.sqlite")):
+            sp.run(["open", app], check=True, timeout=30)
+            raise ValueError("WAL left after quit. Reopened the original app. Check history before retrying.")
+        entries = inventory({k: self.live[k] for k in ROOTS}, raw=raw)
+        total = sum(n or 0 for n in sizes(entries).values())
+        space(self.work, total, self.plan, raw)
+        slot.mkdir(exist_ok=True)
+        for key in self.live:
+            (slot / key).mkdir(mode=0o200, exist_ok=True)
+            need(stat.S_IMODE((slot / key).lstat().st_mode) == 0o200, "occupied guard")
+        self.exchange("holding " + name, slot, slot / APP, digest(entries))
+
+    def send(self, slot, witness):
         entries = self.snapshot(slot)
-        layout = sizes(entries)
+        need(digest(entries) == self.state["stamp"], "source changed")
         if self.route == "short":
-            return digest(entries), None, inspect(slot / "data", history)
+            return None
         ticket = secrets.token_hex(16)
         self.mark("sending " + slot.name, pending=ticket)
         last = time.monotonic()
@@ -456,132 +493,142 @@ class Move:
         job = connect(self.plan, ticket, "put")
         try:
             tick()
-            job.stdin.write(encode([layout, history]))
+            layout = sizes(entries)
+            job.stdin.write(encode([layout, witness]))
             signature = transfer(layout, slot, job.stdin, tick)
+            job.stdin.write(encode(signature))
             job.stdin.flush()
-            need(job.stdout.readline(100) == encode(signature), "remote hash mismatch")
             deadline = time.monotonic() + 3600
-            job.stdin.write(b"prove\n")
-            job.stdin.flush()
             while not select.select([job.stdout], [], [], 5)[0]:
                 tick()
                 need(time.monotonic() < deadline, "remote check timed out")
-            events = json.loads(job.stdout.readline(100))
-            signal.alarm(120)
+            need(job.stdout.readline(100) == encode(signature), "remote proof failed")
             need(self.snapshot(slot) == entries, "source changed")
-            job.stdin.write(encode(signature))
+            job.stdin.write(b"commit\n")
             job.stdin.close()
             need(job.wait(timeout=60) == 0, "missing completion")
-            return digest(entries), [ticket, signature], events
+            return [ticket, signature]
         finally:
             signal.alarm(0)
             job.stdin.close()
             job.stdout.close()
 
-    def receive(self, receipt):
-        ticket, signature = receipt
-        slot = self.work / secrets.token_hex(16)
-        self.mark("recovery incomplete", destination=slot.name)
-        slot.mkdir()
+    def receive(self):
+        s = self.state
+        ticket, signature = s["receipt"]
+        if s["phase"] != "recovery incomplete":
+            self.mark("recovery incomplete", destination=secrets.token_hex(16), approval=digest(s))
+        slot = self.work / s["destination"]
+        slot.mkdir(exist_ok=True)
         job = connect(self.plan, ticket, "get")
         try:
             def tick():
                 signal.alarm(60)
-                self.blocked()
             tick()
-            layout, check, events = json.loads(job.stdout.readline(64 << 20))
-            need(check == signature and events == self.state["events"], "wrong archive")
-            space(slot, layout, incoming=True)
+            layout, check = json.loads(job.stdout.readline(64 << 20))
+            need(check == signature, "wrong archive")
+            reserved = sum(p.stat().st_size for p in slot.rglob("*") if p.is_file())
+            space(slot, sum(n or 0 for n in layout.values()), self.plan, True, reserved)
             need(transfer(layout, job.stdout, slot, tick) == signature and job.wait(timeout=60) == 0,
                  "restore interrupted")
             before = self.snapshot(slot)
             need(sizes(before) == layout, "unexpected restored entry")
             need(transfer(layout, slot, None, tick) == signature, "restore readback failed")
+            need(inspect(slot / "data", self.plan["old"]["history"]) == s["proof"], "wrong restored history")
             return slot, digest(before)
+        except ValueError as error:
+            if "short input" not in str(error):
+                self.mark("restore rejected")
+            raise
         finally:
             signal.alarm(0)
             job.stdin.close()
             job.stdout.close()
 
     def release(self, data, app, which, expected):
-        self.blocked()
-        need(app.resolve(strict=True) == app and app.is_dir(), "unexpected parked app")
         app.chmod(0o755)
         try:
             self.verify_app(app, which)
         finally:
             app.chmod(0o200)
         need(digest(self.snapshot(data)) == expected, "changed after backup")
-        if which == "old" and self.route == "full":
-            need(digest(self.snapshot(self.work / "newer")) == self.state["newer"], "later work changed")
-            for db in (DB, "state.sqlite"):
-                (data / "data" / (db + "-shm")).unlink(missing_ok=True)
-        self.mark("releasing " + which, data=data.name, bundle=str(app))
-        for key in ROOTS:
-            exchange(self.live[key], data / key)
-        exchange(self.live[APP], app)
-        self.mark("possible migration" if which == "new" else "returned")
-        self.live[APP].chmod(0o755)
-        self.verify_app(self.live[APP], which)
-        if which == "new":
-            sp.run(["open", self.live[APP]], check=True, timeout=30)
+        if data.name == self.state.get("destination"):
+            need(digest(self.snapshot(self.work / "newer")) == self.state["stamp"], "later work changed")
+        self.exchange("releasing " + which, data, app, expected)
 
     def run(self, step, approval, validated):
-        state, p = self.state, self.plan
-        phase = state["phase"]
+        s, p = self.state, self.plan
+        original, newer = self.work / "original", self.work / "newer"
+        phase = s["phase"]
         if step == "check":
-            return self.check()
-        need(approval == state["plan"], "approve the exact reviewed plan")
+            if phase in ("initial", "staging", "closing original"):
+                return self.check()
+            return print(self.route, phase, "plan", s["plan"], "state", digest(s))
+        need(approval == s["plan"], "approve the exact reviewed plan")
         if step == "backup":
-            need(phase == "initial", "already started")
-            self.check()
-            self.mark("staging")
-            stage(self.work, p)
-            slot = self.hold("original")
-            before, receipt, events = self.send(slot, p["old"]["history"])
-            self.mark("saved", before=before, receipt=receipt, events=events)
+            if phase in ("initial", "staging"):
+                self.check()
+                folder = self.work / secrets.token_hex(16)
+                self.mark("staging", stage=str(folder))
+                folder.mkdir()
+                stage(folder, p)
+                self.mark("closing original", proof=inspect(self.live["data"], p["old"]["history"], live=True))
+            if s["phase"] == "closing original":
+                if phase == "closing original":
+                    need(self.check() == s["proof"], "changed since pre-quit proof")
+                self.hold("original")
+            if s["phase"] == "holding original":
+                self.finish()
+            if s["phase"] in ("held original", "sending original"):
+                history = p["old"]["history"]
+                if self.route == "short":
+                    need(inspect(original / "data", history) == s["proof"], "changed since pre-quit proof")
+                receipt = self.send(original, [history, s["proof"]])
+                self.mark("saved" if receipt else "prepared", receipt=receipt)
+            need(s["phase"] in ("saved", "prepared"), "already started")
         elif step == "swap":
-            need(phase == "saved", "no verified backup")
-            self.release(self.work / "original", self.work / APP, "new", state["before"])
+            if phase in ("saved", "prepared"):
+                self.release(original, Path(s["stage"]) / APP, "new", s["stamp"])
+            if phase == "releasing new":
+                self.finish()
+            need(s["phase"] == "possible migration", "no verified hold")
+            sp.run(["open", self.live[APP]], check=True, timeout=30)
         elif step == "verify":
+            if phase in ("verified new", "verified old"):
+                return
             need(phase in ("possible migration", "returned"), "no completed swap")
             which = "new" if phase == "possible migration" else "old"
             self.verify_app(self.live[APP], which)
-            recent = inspect(self.live["data"], p[which]["history"], live=True)
-            need(recent == state["events"] and validated, "validate recent history and desktop first")
+            evidence = inspect(self.live["data"], p[which]["history"], live=True)
+            need(evidence == s["proof"] and validated, "validate history and desktop first")
             self.mark("verified " + which)
-        elif step == "back":
-            self.back(validated)
-
-    def back(self, restore):
-        s, original = self.state, self.work / "original"
-        phase = s["phase"]
-        if phase in ("blocking original", "sending original", "saved", "undoing hold"):
-            self.mark("undoing hold")
-            for key, path in reversed(self.live.items()):
-                if path.stat().st_ino == s["guards"][key]:
-                    need((original / key).stat().st_ino == s["originals"][key], "unexpected original")
-                    exchange(path, original / key)
-                need(path.stat().st_ino == s["originals"][key], "check original")
-            self.live[APP].chmod(0o755)
-            self.verify_app(self.live[APP], "old")
-            self.mark("hold undone")
-            return
-        if phase in ("verified new", "possible migration"):
-            self.verify_app(self.live[APP], "new")
-            slot = self.hold("newer")
-            newer, receipt, events = self.send(slot, self.plan["new"]["history"])
-            if self.route == "short":
-                self.mark("short return", events=events)
-                self.release(slot, original / APP, "old", newer)
+        else:
+            if phase in ("initial", "staging", "closing original", "returned", "verified old"):
                 return
-            self.mark("sealed", newer=newer, later=receipt)
-            print("recovery approval", digest(s))
-            return
-        need(phase in ("sealed", "recovery incomplete") and restore == digest(s),
-             "fresh recovery approval required")
-        slot, restored = self.receive(s["receipt"])
-        self.release(slot, original / APP, "old", restored)
+            if phase in ("holding original", "holding newer", "releasing new", "releasing old"):
+                self.finish()
+            if s["phase"] in ("held original", "sending original", "saved", "prepared"):
+                return self.release(original, original / APP, "old", digest(self.snapshot(original)))
+            if s["phase"] in ("possible migration", "verified new"):
+                self.mark("closing newer")
+            if s["phase"] == "closing newer":
+                self.hold("newer")
+            if s["phase"] in ("held newer", "sending newer"):
+                if self.route == "short":
+                    self.mark("short return", proof=inspect(newer / "data", p["old"]["history"]))
+                else:
+                    self.mark("sealed", later=self.send(newer, None))
+                    return print("recovery approval", digest(s))
+            if s["phase"] == "short return":
+                return self.release(newer, original / APP, "old", s["stamp"])
+            if s["phase"] == "sealed" and not validated:
+                return print("recovery approval", digest(s))
+            if s["phase"] != "returned":
+                resume = s["phase"] == "recovery incomplete" and validated == s["approval"]
+                need(resume or s["phase"] in ("sealed", "recovery incomplete", "restore rejected") and validated == digest(s),
+                     "fresh recovery approval required")
+                slot, stamp = self.receive()
+                self.release(slot, original / APP, "old", stamp)
 
 
 if __name__ == "__main__":

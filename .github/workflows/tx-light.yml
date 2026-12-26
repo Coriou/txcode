@@ -35,7 +35,8 @@ jobs:
         run: |
           fork=$(git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/tx/light | cut -f1)
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then test "$fork" = "$GITHUB_SHA"; fi
-          git ls-remote --tags "$SOURCE" '*v*-nightly.*' |
+          again() { "$@" || "$@"; }
+          again git ls-remote --tags "$SOURCE" '*v*-nightly.*' |
             sed -En 's@^([0-9a-f]{40})[[:space:]]refs/tags/(nightly-)?v([0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+)(\^\{\})?$@\3 \1 \4@p' |
             LC_ALL=C sort -k1,1V -k3,3 > "$RUNNER_TEMP/tags"
           read -r version upstream < <(tail -1 "$RUNNER_TEMP/tags" | awk '{print $1, $2}')
@@ -69,11 +70,12 @@ jobs:
           git remote add fork "https://github.com/$GITHUB_REPOSITORY.git"
           git remote add origin "$SOURCE"
           git sparse-checkout set --no-cone '/*' '!/.repos/' '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
-          git fetch -q --no-tags --filter=blob:none --depth=1 fork "$FORK"
+          again() { "$@" || "$@"; }
+          again git fetch -q --no-tags --filter=blob:none --depth=1 fork "$FORK"
           git checkout -q --detach "$FORK"
           base=$(sed -n 's/^UPSTREAM=//p' tx/upstream)
           [[ "$base" =~ ^[0-9a-f]{40}$ ]]
-          git fetch -q --no-tags --filter=blob:none --depth=2048 origin "$UPSTREAM"
+          again git fetch -q --no-tags --filter=blob:none --depth=2048 origin "$UPSTREAM"
           git merge-base --is-ancestor "$base" "$UPSTREAM" || {
             echo "Cannot confirm tx/upstream ($base) in the nightly history." >> "$GITHUB_STEP_SUMMARY"
             exit 1
@@ -175,7 +177,7 @@ jobs:
         run: |
           git config --global http.lowSpeedLimit 1000
           git config --global http.lowSpeedTime 30
-          again() { "$@" || "$@" || "$@"; }
+          again() { "$@" || "$@"; }
           git init -q
           git remote add origin "$SOURCE"
           git sparse-checkout set --no-cone '/*' '!/.repos/' '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
