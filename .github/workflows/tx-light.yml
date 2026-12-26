@@ -7,7 +7,7 @@ name: Tx light
 
 on:
   push:
-    branches: [tx/light, tx/light-wrong, tx/light-upstream, tx/light-omp]
+    branches: [tx/light, tx/light-wrong, tx/light-upstream, tx/light-omp, tx/light-drag]
 
 permissions:
   contents: read
@@ -82,7 +82,7 @@ jobs:
         run: vp run --filter @t3tools/desktop ensure:electron
       - name: Install Chromium
         if: startsWith(matrix.job, 'server') || startsWith(matrix.job, 'browser')
-        run: |
+        run: &chromium |
           node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
           browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
           # Only this browser gets the user namespace its sandbox needs.
@@ -201,3 +201,62 @@ jobs:
       - run: vp install --frozen-lockfile
       - run: vp run --filter t3 build
       - run: python3 -u tx/check/omp.py
+
+  drag:
+    if: github.repository == 'Coriou/txcode' && github.ref_name == 'tx/light-drag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [check, sidebar, restart]
+    steps:
+      - *source
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --frozen-lockfile
+          save-pnpm-store: false
+      - if: matrix.job == 'check'
+        run: |
+          vp run --filter @t3tools/desktop ensure:electron
+          files="apps/web/src/components/Sidebar.tsx apps/web/src/tx/pinnedDrag*.ts tx/check/drag.mjs .github/workflows/tx-light.yml"
+          vp fmt $files
+          git diff > "$RUNNER_TEMP/format.patch"
+          pnpm exec effect-tsgo vp check --no-fmt
+          git diff --exit-code
+      - if: always() && matrix.job == 'check'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: formatting
+          path: ${{ runner.temp }}/format.patch
+          retention-days: 1
+      - if: matrix.job != 'check'
+        run: *chromium
+      - if: matrix.job == 'sidebar'
+        run: VITEST_MAX_WORKERS=2 vp test run apps/web/src/components/Sidebar*.test.ts* apps/web/src/tx/pinnedDrag.test.ts
+      - if: matrix.job == 'restart'
+        run: |
+          vp run --filter t3 build
+          node tx/check/drag.mjs
+      - if: always() && matrix.job == 'restart'
+        run: |
+          cd "$RUNNER_TEMP"
+          if [[ -f frames/000.png ]]; then
+            python3 -m pip install --quiet Pillow
+            python3 - <<'PY'
+          from PIL import Image
+          from pathlib import Path
+          frames = [Image.open(path) for path in sorted(Path("frames").glob("*.png"))]
+          frames[0].save("drag.gif", save_all=True, append_images=frames[1:], loop=0,
+                         duration=[600] + [85] * (len(frames) - 2) + [1400])
+          PY
+          fi
+      - if: always() && matrix.job == 'restart'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pinned-drag
+          path: |
+            ${{ runner.temp }}/drag.gif
+            ${{ runner.temp }}/frames/*.png
+          retention-days: 7
+          if-no-files-found: error
