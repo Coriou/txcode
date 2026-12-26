@@ -41,6 +41,10 @@ export const change = [
   { file: `${server}/cloud/bootService.ts`, find: "status t3code.service", count: 1, put: "status txcode.service", why: "The command shown must name our service" },
   { file: `${server}/cli/update.ts`, find: '"/t3code.service"', count: 1, put: '"/txcode.service"', why: "How it recognises its own service" },
 
+  // Check legacy browser choices before upstream can discard them.
+  { file: "apps/web/src/clientPersistenceStorage.ts", find: 'import { getLocalStorageItem,', count: 1, put: 'import { importAlerts } from "./tx/alerts";\nimport { getLocalStorageItem,', why: "Browser alert import" },
+  { file: "apps/web/src/clientPersistenceStorage.ts", find: '  setLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY,', count: 1, put: '  importAlerts();\n  setLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY,', why: "Preserve legacy choices on failure" },
+
   // Behaviour.
   { file: "packages/contracts/src/settings.ts", find: 'DEFAULT_TELEMETRY_TIER: TelemetryTier = "minimal"', count: 1, put: 'DEFAULT_TELEMETRY_TIER: TelemetryTier = "off"', why: "Telemetry off unless chosen" },
   { file: `${desktop}/updates/DesktopUpdates.ts`, find: "const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;", count: 1, put: `const policy: DesktopUpdatePolicy.UpdatePolicy = { mode: "off", feedUrl: undefined, allowNightly: false, message: "${refusal}" };`, why: "Disable all desktop feeds, including mock and managed" },

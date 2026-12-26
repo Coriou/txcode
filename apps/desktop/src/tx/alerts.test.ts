@@ -150,6 +150,7 @@ it.layer(NodeServices.layer)("alert choices", (it) => {
         yield* fs.writeFileString(source, raw);
         const app = yield* start(dir);
         assert.isFalse(app.writable);
+        assert.equal(yield* app.get, file);
         assert.isTrue(yield* Effect.isFailure(app.set({ notifyOnFailure: true })));
         assert.equal(yield* fs.readFileString(source), raw);
       }

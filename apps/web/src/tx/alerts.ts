@@ -84,37 +84,64 @@ const bridge = () =>
     }
   ).txAlerts;
 
-function readStorage(key: string): unknown {
+let failedImport = false;
+const LEGACY_KEY = "t3code:client-settings:v1";
+
+function readStorage(key: string) {
   const raw = localStorage.getItem(key);
   if (raw === null) return null;
   const value: unknown = JSON.parse(raw);
-  if (!value || typeof value !== "object") throw new Error("Unreadable alert choices");
-  return "settings" in value ? value.settings : value;
+  const saved = value && typeof value === "object" && "settings" in value ? value.settings : value;
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) throw new Error(key);
+  const choices = readChoices(saved);
+  if (choices === NOTHING_CHOSEN && key === LEGACY_KEY) return null;
+  const normalized = writeChoices(choices);
+  for (const [name, item] of Object.entries(saved)) {
+    if (key === LEGACY_KEY && !Object.hasOwn(normalized, name)) continue;
+    if (name === "notificationForegroundKinds" && Array.isArray(item)) {
+      if (item.every((kind) => typeof kind === "string" && Object.hasOwn(FOCUSED_KINDS, kind))) {
+        normalized[name] = item;
+        continue;
+      }
+    }
+    if (JSON.stringify(normalized[name]) !== JSON.stringify(item)) throw new Error(key);
+  }
+  if (choices === NOTHING_CHOSEN) throw new Error(key);
+  return normalized;
 }
 
-// Take the older choices before upstream's first browser save. Keep damaged data for recovery.
-let blocked = false;
-if (!bridge()) {
-  try {
-    if (readStorage(STORAGE_KEY) === null) {
-      const old = readChoices(readStorage("t3code:client-settings:v1"));
-      if (old !== NOTHING_CHOSEN)
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(writeChoices(old)));
-    }
-  } catch {
-    blocked = true;
+// Also called immediately before a browser save can discard the older keys.
+export function importAlerts() {
+  if (failedImport) throw new Error(STORAGE_KEY);
+  const saved = readStorage(STORAGE_KEY);
+  if (saved) return saved;
+  const old = readStorage(LEGACY_KEY);
+  if (old) {
+    const encoded = JSON.stringify(old);
+    failedImport = true;
+    localStorage.setItem(STORAGE_KEY, encoded);
+    if (localStorage.getItem(STORAGE_KEY) !== encoded) throw new Error(STORAGE_KEY);
+    failedImport = false;
   }
+  return old;
 }
 
 // React needs the same snapshot object while the persisted choices are unchanged.
 let snapshot = NOTHING_CHOSEN;
+let problem: string | null = null;
+export const alertProblem = () => problem;
 export function currentChoices(): AlertChoices {
   const desktop = bridge();
   try {
-    const next = readChoices(desktop ? desktop.get() : readStorage(STORAGE_KEY));
+    const saved = desktop
+      ? desktop.get()
+      : (readStorage(STORAGE_KEY) ?? readStorage(LEGACY_KEY));
+    problem = typeof saved === "string" ? saved : null;
+    const next = readChoices(saved);
     if (JSON.stringify(next) !== JSON.stringify(snapshot)) snapshot = next;
     return snapshot;
   } catch {
+    problem = STORAGE_KEY;
     return NOTHING_CHOSEN;
   }
 }
@@ -129,15 +156,12 @@ export async function saveChoice(key: AlertKind | "focus", value: boolean | Focu
   const patch =
     key === "focus"
       ? { notificationFocusRule: value, notificationForegroundKinds: null }
-      : { [KEYS[key]]: value };
+      : { [KEYS[key]]: value, notificationForegroundKinds: null };
   const desktop = bridge();
   if (desktop) await desktop.set(patch);
   else {
     await navigator.locks.request(STORAGE_KEY, () => {
-      const saved = readStorage(STORAGE_KEY);
-      if (blocked || (saved !== null && readChoices(saved) === NOTHING_CHOSEN)) {
-        throw new Error("Unreadable alert choices");
-      }
+      const saved = importAlerts();
       localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({ ...(saved ?? writeChoices(NOTHING_CHOSEN)), ...patch }),

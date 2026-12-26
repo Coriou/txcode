@@ -370,12 +370,37 @@ if wrong == "right":
             result = run(*command, env=dict(os.environ, T3CODE_HOME=str(target)))
             check(f"{command[0].name} refuses {target.name}", result.returncode == 78 and
                   "Refusing T3CODE_HOME" in result.stderr, result.stderr[-200:])
+    # A bad alert file must be visible before any edit and both saves must fail.
+    alerts = user / "tx-alerts.json"
+    client = user / "client-settings.json"
+    original = client.read_bytes()
+    good = alerts.read_bytes()
+    alerts.write_text("{")
+    start(new)
+    try:
+        page('document.querySelector("[aria-label=Settings]")?.click()')
+        check("read-only recovery guidance", wait(lambda: page(
+            'document.body.innerText.includes("tx-alerts.json") && document.body.innerText.includes("read-only") && !document.body.innerText.includes("Failure alerts")'), 15))
+        check("both saves refused", page("""(async () => {
+          const b = window.desktopBridge;
+          const settings = await b.getClientSettings();
+          const results = await Promise.allSettled([
+            b.setClientSettings({...settings, inAppNotificationsEnabled: !settings.inAppNotificationsEnabled}),
+            window.txAlerts.set({notifyOnUserInputRequested: false})
+          ]);
+          return results.every(r => r.status === "rejected");
+        })()"""))
+    finally:
+        stop(new)
+    check("both originals preserved", client.read_bytes() == original and alerts.read_text() == "{")
+    alerts.write_bytes(good)
     # Take the port immediately after exit. A collision must not prevent startup.
     with socket.socket() as previous:
         previous.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         previous.bind(("127.0.0.1", 3770))
         previous.listen()
         start(new)
+        attempt("saves resume after recovery", save_again)
         attempt("a busy feed port does not prevent startup", listed)
         stop(new)
     start(new)

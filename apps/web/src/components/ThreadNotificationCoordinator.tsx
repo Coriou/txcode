@@ -258,8 +258,7 @@ export function startThreadNotifications(
         .has(threadKey({ environmentId, threadId: thread.id }))
     )
       return;
-    const { notificationMode, inAppNotificationsEnabled, notificationsOnlyWhenNeeded } =
-      getClientSettings();
+    const { notificationMode, notificationsOnlyWhenNeeded } = getClientSettings();
     // Only when needed quiets sounds and system notifications for finished turns; toasts are their own setting.
     const mode =
       kind === "completion" &&
@@ -295,10 +294,11 @@ export function startThreadNotifications(
     if (focusedPopout && alert !== "show") return;
     const showToast = () => {
       if (
-        !inAppNotificationsEnabled ||
+        !getClientSettings().inAppNotificationsEnabled ||
         document.visibilityState !== "visible" ||
         !document.hasFocus() ||
-        onScreen
+        isThreadPopoutFocused(threadRef) ||
+        (isOnScreen(environmentId, thread) && !isThreadPoppedOut(threadRef))
       )
         return false;
       const toastKey = threadKey({ environmentId, threadId: thread.id });
@@ -354,7 +354,15 @@ export function startThreadNotifications(
         // Windows drops clicks after a toast moves into Notification Center.
         requireInteraction: kind === "completion" && windows,
       });
-      notification.addEventListener("error", showToast, { once: true });
+      notification.addEventListener(
+        "error",
+        () => {
+          if (pending.get(tag)?.notification !== notification) return;
+          forgetNotification(tag, notification);
+          showToast();
+        },
+        { once: true },
+      );
       trackNotification(environmentId, thread, notification);
       notification.addEventListener("click", () => {
         notification.close();

@@ -44,9 +44,28 @@ describe("alert choices", () => {
     try {
       assert.equal(systemAlert("input", "approval", false, "notifications", true), "show");
       await saveChoice("input", false);
-      assert.deepEqual(set.mock.calls, [[{ notifyOnUserInputRequested: false }]]);
+      assert.deepEqual(set.mock.calls, [
+        [{ notifyOnUserInputRequested: false, notificationForegroundKinds: null }],
+      ]);
     } finally {
       vi.unstubAllGlobals();
     }
   });
+});
+
+it("can switch approvals back on after importing foreground kinds", async () => {
+  let saved = { notificationFocusRule: "always", notificationForegroundKinds: ["turn-failed"] };
+  vi.stubGlobal("txAlerts", {
+    get: () => saved,
+    set: (patch: object) => {
+      saved = { ...saved, ...patch };
+    },
+  });
+  try {
+    await saveChoice("approval", false);
+    await saveChoice("approval", true);
+    assert.equal(decideAlert(readChoices(saved), { kind: "approval", ...focused }), "show");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

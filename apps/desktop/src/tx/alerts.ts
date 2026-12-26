@@ -55,6 +55,7 @@ export const installAlerts = Effect.fn("desktop.tx.installAlerts")(function* () 
     writeFileStringAtomically({ filePath, contents: `${JSON.stringify(choices, null, 2)}\n` });
 
   let current: typeof Choices.Type | null = null;
+  let problem = ALERTS_FILE_NAME;
   const writable = yield* Effect.gen(function* () {
     const saved = yield* read(filePath);
     if (saved !== null) {
@@ -63,12 +64,16 @@ export const installAlerts = Effect.fn("desktop.tx.installAlerts")(function* () 
       if (!count || count !== Object.keys(saved).length) return yield* invalid;
       current = choices;
     } else {
+      problem = "client-settings.json";
       const old = yield* read(environment.clientSettingsPath);
       if (old !== null) {
         const choices = yield* decodeChoices(Object.hasOwn(old, "settings") ? old.settings : old);
         if (Object.keys(choices).length) {
-          current = choices;
+          problem = ALERTS_FILE_NAME;
           yield* save(choices);
+          const copy = yield* read(filePath);
+          if (JSON.stringify(copy) !== JSON.stringify(choices)) return yield* invalid;
+          current = choices;
         }
       }
     }
@@ -83,7 +88,7 @@ export const installAlerts = Effect.fn("desktop.tx.installAlerts")(function* () 
 
   yield* ipc.handleSync({
     channel: GET_ALERTS_CHANNEL,
-    handler: () => Effect.sync(() => current),
+    handler: () => Effect.sync(() => (writable ? current : problem)),
   });
   yield* ipc.handle({
     channel: SET_ALERTS_CHANNEL,

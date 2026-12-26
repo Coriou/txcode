@@ -18,3 +18,83 @@ it("falls back to the in-app alert if the system notification throws", async () 
   await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
   expect(state.toast).toHaveBeenCalledOnce();
 });
+
+import { useThreadPopoutStore } from "../threadPopoutStore";
+
+it("delivers an approval for a focused popout on Always", async () => {
+  await using app = setup();
+  const read = vi.fn(() => ({ notificationFocusRule: "always" }));
+  using _preferences = stubGlobal("txAlerts", { get: read });
+  const window = { document: { hasFocus: () => true } };
+  useThreadPopoutStore.setState({popouts: [{ key: "one:thread", window } as never]});
+  try {
+    app.start();
+    state.shells.set("one", shell({ hasPendingApprovals: true }));
+    await vi.waitFor(() => expect(read).toHaveBeenCalled());
+    expect(TestNotification.sent).toHaveLength(1);
+  } finally {
+    useThreadPopoutStore.setState({popouts: []});
+  }
+});
+
+it("does not toast a replaced request after late delivery failure", async () => {
+  await using app = setup();
+  using _preferences = stubGlobal("txAlerts", { get: () => ({ notificationFocusRule: "always" }) });
+  focused = true;
+  state.inApp = true;
+  app.start();
+  for (const id of ["one", "two"]) {
+    state.shells.set("one", shell({ hasPendingApprovals: true, pendingRequestId: id }));
+  }
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+  expect(TestNotification.sent[0]!.close).toHaveBeenCalledOnce();
+  expect(state.toast).not.toHaveBeenCalled();
+  TestNotification.sent[0]!.dispatchEvent(new Event("error"));
+  expect(state.toast).not.toHaveBeenCalled();
+});
+
+it("removes a failed notification from the badge when showing the fallback", async () => {
+  await using app = setup();
+  using _preferences = stubGlobal("txAlerts", { get: () => ({ notificationFocusRule: "always" }) });
+  focused = true;
+  state.inApp = true;
+  app.start();
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  TestNotification.sent[0]!.dispatchEvent(new Event("error"));
+  expect(state.toast).toHaveBeenCalledOnce();
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+});
+
+it("keeps the original when the browser silently drops the import", async () => {
+  const { writeBrowserClientSettings } = await import("../clientPersistenceStorage");
+  const key = "t3code:client-settings:v1";
+  const old = '{"notifyOnFailure":false}';
+  localStorage.setItem(key, old);
+  localStorage.removeItem("txcode:alerts:v1");
+  const set = Storage.prototype.setItem;
+  const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (k, v) {
+    if (k !== "txcode:alerts:v1") set.call(this, k, v);
+  });
+  try {
+    expect(() => writeBrowserClientSettings({} as never)).toThrow("txcode:alerts:v1");
+    expect(localStorage.getItem(key)).toBe(old);
+  } finally {
+    spy.mockRestore();
+    localStorage.removeItem(key);
+  }
+});
+
+it("checks current preferences before a delayed fallback", async () => {
+  await using app = setup();
+  using _preferences = stubGlobal("txAlerts", { get: () => ({ notificationFocusRule: "always" }) });
+  focused = true;
+  state.inApp = true;
+  app.start();
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  state.inApp = false;
+  TestNotification.sent[0]!.dispatchEvent(new Event("error"));
+  expect(state.toast).not.toHaveBeenCalled();
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+});
