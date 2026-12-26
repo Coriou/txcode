@@ -374,11 +374,6 @@ export function startThreadNotifications(
         // Windows drops clicks after a toast moves into Notification Center.
         requireInteraction: kind === "completion" && windows,
       });
-      notification.addEventListener("error", () => {
-        if (pending.get(tag)?.notification !== notification) return;
-        forgetNotification(tag, notification);
-        fallback();
-      });
       trackNotification(environmentId, thread, notification);
       notification.addEventListener("click", () => {
         notification.close();
@@ -387,6 +382,11 @@ export function startThreadNotifications(
         window.focus();
         void window.desktopBridge?.revealWindow().catch(() => undefined);
         openThread();
+      });
+      notification.addEventListener("error", () => {
+        if (pending.get(tag)?.notification !== notification) return;
+        forgetNotification(tag, notification);
+        fallback();
       });
     } catch {
       fallback();
