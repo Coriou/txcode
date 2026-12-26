@@ -27,6 +27,10 @@ real_quiet = m.quiet
 def diagnostic(paths, *a):
     try:
         real_quiet(paths, *a)
+        if a and a[0]:
+            for path in paths:
+                scan = run("/usr/sbin/lsof", "-nP", "+c", "0", "-Fc", "+D", path)
+                print("trial readers", path.name, set(s for s in scan.stdout.splitlines() if s.startswith("c")))
     except ValueError:
         for folder in paths:
             scan = run("/usr/sbin/lsof", "-nP", "+D", folder)
@@ -172,6 +176,7 @@ def exercise():
             m.quit_app = quit_app
             quit_app(target)
 
+        print("active journals", [p.name for d in (profile, user) for p in d.rglob("*-journal") if p.stat().st_size])
         m.quit_app = prove_recent
         for folder, expected in ((first, "full"), (second, "short")):
             assert m.Move(folder).route == expected

@@ -30,8 +30,9 @@ The app, both directories and a new private work directory (0700) must be
 on the same volume. Choose a non-indexed location for the work directory
 (the trial uses a .noindex suffix). Even a search indexer reading a cache
 file stops the move. Keep the last update's directory for the way back.
-Never run a second update during an unverified move. Reserve the reported
-free-space floor throughout, plus staging, migration and one full restore.
+Run one update at a time. Never use the launcher or start any other
+version during a move. Stop automatic starts and the service first.
+Do not change permissions or work inside the held folders.
 
 Build evidence
 Check the reviewed run, package commit (distinct from the fork revision),
@@ -59,31 +60,54 @@ writesReviewed and bothProfilesRoundTrip true after a compatibility review
 and a write test in both directions, and acceptedRecovery set to the
 accepted offsite recovery date (YYYY-MM-DD). Default to a full backup.
 
+Space
+The optional minimumFree in plan.json is in decimal bytes. Leave it at
+65 GB unless the administrator approves a different floor. The higher of
+this floor and the calculated need applies. Allow 25 GB for other writes,
+one restore of the measured profiles, 2 GB for staging and twice the
+measured 2.74 GB migration peak. The last two apply only to a move. For
+18.8 GB of sample data the calculated floors round up to 52 and 44 GB.
+
 Run python3 -IB move.py STEP WORK using the absolute work directory.
-1. check reads the plan and the initial inventory. Resolve every blocker.
-   Save drafts separately. Drain all work, alerts, deliveries and retries.
-   Disable schedules, cleanup (including project overrides), services,
-   competing updaters and automatic backups. Keep them off until reconciled.
+1. check reads the inventory and reports blockers together. Save drafts.
+   Detach linked speech models, drain work and notifications, close shells,
+   wait out indexers and unload the service. Disable schedules, cleanup,
+   retention, workflows and retries, including project overrides. Keep
+   them off until reconciliation. Do not repair stale runs with SQL.
 2. With explicit approval for that plan, pass --approve PLAN_DIGEST to
    each subsequent step. Unlock the dedicated keychain for backup. This
-   stages, signs and locks it, quits that exact app and isolates both homes.
+   stages, signs and relocks it. One read transaction before quit records
+   the last sequence, counts and a digest of every event, thread and
+   message identity. A remaining database WAL reopens the old app and
+   stops the move. Check the history before trying again.
    Reserve exclusive disk use through verification and recovery.
-3. swap checks the held inventory again and opens the new app once. Wait
-   through migration. Never force quit. Confirm connections, recent history,
-   pins, files, usage, alerts, schedules and absence of unexpected runs.
-   Only then run verify --validated.
-4. back can undo a hold before release. After launch it returns just the
-   app for a short move, or seals newer work separately for a full move.
-   Obtain fresh approval for restoring the exact saved pair before passing
-   --restore RECOVERY_DIGEST to back. Later work stays archived. Reconcile
-   alerts and schedules separately. Open the returned app manually, check
-   the same items and run verify --validated.
+   saved means a full remote restore matched the pre-quit evidence.
+   prepared means a short move with no new backup.
+3. swap checks the held inventory and opens the new app. Wait through
+   migration. Never force quit. Confirm connections, history, pins, files,
+   usage, alerts, schedules and absence of unexpected runs. Then run
+   verify --validated. This also compares the entire identity digest.
+4. back undoes a hold before release. After launch it returns just the
+   app for a short move. For a full move it seals newer work separately
+   as bytes even when migration failed. Get fresh approval for restoring
+   the exact saved pair. Pass --restore RECOVERY_DIGEST to back. Open
+   the returned app manually, check it and run verify --validated.
+   Reconcile later changes from the sealed copy. Relink models last.
 
-On interruption use check and read state.json. If staging stopped, lock the
-signing keychain and check for a mounted image. Keep closed. Do not retry
-a launch or remove locks, partial archives or data by hand. During release
-compare each recorded guard and original inode with both paths. A partial
-exchange, failed migration or ambiguous state needs independent recovery
-review. A failed transfer never authorizes swap. A failed restore leaves
-the newer pair held. Every restore attempt needs room for a full write
-and fresh approval of the new state digest shown by check.
+Interruptions
+Use check for the current phase and digest. Repeat the interrupted command
+with the same plan. If staging stopped, lock the keychain, check for a
+mounted image and unlock again for a new stage. A failed quit leaves the
+pair in place. If the network fails, retry the same step. An interrupted
+restore verifies the existing prefix before appending. A rejected restore
+requires new approval and space for a fresh destination. Never remove a
+guard or partial copy by hand. Keep each work directory for the way back.
+
+The home lock excludes concurrent updater commands. Two handle scans
+guard each quit. During exchange both sides deny traversal, including
+the app used by the bundled launcher. The journal pins both inodes of
+each pair before the first rename. Repeating the command exchanges only
+unfinished pairs. The profiles stay closed through the last exchange.
+Their inventory is checked again before the app is opened. These checks
+assume a trusted account. A privileged process or someone deliberately
+changing permissions can defeat filesystem protections.

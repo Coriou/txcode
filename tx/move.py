@@ -69,6 +69,7 @@ def inventory(roots, issues=None, raw=False):
         directory = stat.S_ISDIR(s.st_mode)
         if not (directory or stat.S_ISREG(s.st_mode) and s.st_nlink == 1):
             if issues is not None:
+                need(not key.startswith("data/state") and not key.endswith(".json"), "Disconnect linked settings and databases.")
                 if not (path.name.startswith("Singleton") and stat.S_ISLNK(s.st_mode)):
                     issues.add("Detach linked speech models in Settings. Disconnect other links and special files.")
                 return
@@ -76,7 +77,8 @@ def inventory(roots, issues=None, raw=False):
         need(s.st_dev == device and s.st_uid == os.getuid(), "foreign data")
         if not raw:
             need(not path.name.startswith(".v2-import-"), "Finish the interrupted import.")
-            need(not path.name.endswith("-journal") or not s.st_size, "Resolve the unfinished journal.")
+            if issues is None or path.name in (DB + "-journal", "state.sqlite-journal"):
+                need(not path.name.endswith("-journal") or not s.st_size, "Resolve the unfinished journal.")
             if path.name.endswith(("-wal", "-shm")):
                 need(path.with_name(path.name[:-4]).is_file(), "Resolve the orphan sidecar.")
         # Moving and locking the two top directories changes their ctime.
@@ -160,7 +162,7 @@ def transfer(layout, source, target, tick=None):
     """A closed list of files. No extract, path from a shell, or second source reader."""
     hashes = {}
     def regular(path, flags):
-        fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
         info = os.fstat(fd)
         if not (stat.S_ISREG(info.st_mode) and info.st_nlink == 1):
             os.close(fd)
@@ -270,10 +272,10 @@ def quiet(paths, issues=None):
     if "net.coriou.txcode.service" in sp.check_output(["launchctl", "list"], text=True, timeout=10):
         errors.add("Unload the Tx Code service.")
     for path in paths:
-        job = sp.run(["/usr/sbin/lsof", "-nP", "-Fc", "-p", f"^{os.getpid()}", "+D", path],
+        job = sp.run(["/usr/sbin/lsof", "-nP", "+c", "0", "-Fc", "-p", f"^{os.getpid()}", "+D", path],
                      capture_output=True, text=True, timeout=30)
         names = [x[1:] for x in job.stdout.splitlines() if x.startswith("c")]
-        if issues is not None and names and all(x.startswith("Tx Code") for x in names) and not job.stderr:
+        if issues is not None and names and all(x.startswith(("Tx Code", "t3-resource-mon")) for x in names) and not job.stderr:
             continue
         if job.returncode != 1 or job.stdout or job.stderr:
             errors.add("Close other programs and shells using these files. Wait for Spotlight to finish.")
@@ -371,8 +373,8 @@ class Move:
         private(work)
         need(sys.platform == "darwin" and os.uname().machine == "x86_64" and os.getuid(), "Intel Mac user required")
         need(not any(os.environ.get(k) for k in ("T3CODE_HOME", "T3CODE_THREAD_ID")), "use independent Terminal")
-        self.work = work
-        self.plan = p = json.loads((work / "plan.json").read_bytes())
+        self.work, self.plan = work, json.loads((work / "plan.json").read_bytes())
+        p = self.plan
         self.route = route(p)
         self.file = work / "state.json"
         self.state = json.loads(self.file.read_bytes()) if self.file.exists() else {"phase": "initial", "plan": digest(p)}
@@ -397,6 +399,8 @@ class Move:
 
     def check(self):
         print(self.route, self.state["phase"], "plan", self.state["plan"], "state", digest(self.state))
+        if self.state["phase"] not in ("initial", "staging", "closing original"):
+            return
         issues = set()
         roots = {k: self.live[k] for k in ROOTS}
         entries = inventory(roots, issues)
@@ -456,8 +460,7 @@ class Move:
         self.mark("possible migration" if name == "new" else "returned")
 
     def hold(self, name):
-        app = self.live[APP]
-        slot = self.work / name
+        app, slot = self.live[APP], self.work / name
         quit_app(app)
         quiet(self.live.values())
         time.sleep(1)
@@ -470,7 +473,8 @@ class Move:
         entries = inventory({k: self.live[k] for k in ROOTS}, raw=raw)
         total = sum(n or 0 for n in sizes(entries).values())
         space(self.work, total, self.plan, raw)
-        slot.mkdir(exist_ok=True)
+        slot.mkdir(mode=0o700, exist_ok=True)
+        private(slot)
         for key in self.live:
             (slot / key).mkdir(mode=0o200, exist_ok=True)
             need(stat.S_IMODE((slot / key).lstat().st_mode) == 0o200, "occupied guard")
@@ -480,7 +484,7 @@ class Move:
         entries = self.snapshot(slot)
         need(digest(entries) == self.state["stamp"], "source changed")
         if self.route == "short":
-            return None
+            return
         ticket = secrets.token_hex(16)
         self.mark("sending " + slot.name, pending=ticket)
         last = time.monotonic()
@@ -519,7 +523,8 @@ class Move:
         if s["phase"] != "recovery incomplete":
             self.mark("recovery incomplete", destination=secrets.token_hex(16), approval=digest(s))
         slot = self.work / s["destination"]
-        slot.mkdir(exist_ok=True)
+        slot.mkdir(mode=0o700, exist_ok=True)
+        private(slot)
         job = connect(self.plan, ticket, "get")
         try:
             def tick():
@@ -561,9 +566,7 @@ class Move:
         original, newer = self.work / "original", self.work / "newer"
         phase = s["phase"]
         if step == "check":
-            if phase in ("initial", "staging", "closing original"):
-                return self.check()
-            return print(self.route, phase, "plan", s["plan"], "state", digest(s))
+            return self.check()
         need(approval == s["plan"], "approve the exact reviewed plan")
         if step == "backup":
             if phase in ("initial", "staging"):
