@@ -140,7 +140,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: [check, ours, server-1, server-2, server-3, server-4, server-5, web-1, browser-1, browser-2, packages-1, packages-2, packages-3, node-1]
+        job:
+          [
+            check,
+            ours,
+            server-1,
+            server-2,
+            server-3,
+            server-4,
+            server-5,
+            web-1,
+            browser-1,
+            browser-2,
+            packages-1,
+            packages-2,
+            packages-3,
+            node-1,
+          ]
     env:
       JOB: ${{ matrix.job }}
     steps:
@@ -199,7 +215,7 @@ jobs:
           pnpm exec effect-tsgo vp check --no-fmt || status=1
           vp run knip:check || status=1
           vp run i18n:check || status=1
-          vp fmt $(git ls-files '*/src/tx/*' 'tx/*.mjs' 'tx/check/*.mjs' 'apps/server/src/usage/UsageFeed*' .github/workflows/tx-light.yml) || true
+          vp fmt $(git ls-files '*/src/tx/*' apps/web/src/components/ThreadNotificationCoordinator.tsx 'tx/*.mjs' 'tx/check/*.mjs' 'apps/server/src/usage/UsageFeed*' .github/workflows/tx-light.yml) || true
           git --no-pager diff
           exit $status
       - name: Our tests, once renamed

@@ -133,9 +133,8 @@ export const alertProblem = () => problem;
 export function currentChoices(): AlertChoices {
   const desktop = bridge();
   try {
-    const saved = desktop
-      ? desktop.get()
-      : (readStorage(STORAGE_KEY) ?? readStorage(LEGACY_KEY));
+    if (!desktop && failedImport) throw new Error(STORAGE_KEY);
+    const saved = desktop ? desktop.get() : (readStorage(STORAGE_KEY) ?? readStorage(LEGACY_KEY));
     problem = typeof saved === "string" ? saved : null;
     const next = readChoices(saved);
     if (JSON.stringify(next) !== JSON.stringify(snapshot)) snapshot = next;

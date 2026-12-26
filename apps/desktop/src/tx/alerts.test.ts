@@ -128,6 +128,15 @@ it.layer(NodeServices.layer)("alert choices", (it) => {
       assert.isTrue(yield* Effect.isFailure(app.set({ notifyOnFailure: true })));
       assert.equal(yield* fs.readFileString(source), original);
       assert.isFalse(yield* fs.exists(path.join(dir, ALERTS_FILE_NAME)));
+      const dropped = yield* start(dir).pipe(
+        Effect.provideService(
+          FileSystem.FileSystem,
+          FileSystem.FileSystem.of({ ...fs, rename: () => Effect.void }),
+        ),
+      );
+      assert.isFalse(dropped.writable);
+      assert.equal(yield* dropped.get, ALERTS_FILE_NAME);
+      assert.equal(yield* fs.readFileString(source), original);
       const retry = yield* start(dir);
       assert.isTrue(retry.writable);
       assert.deepEqual(yield* retry.get, { notifyOnFailure: false });

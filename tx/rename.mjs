@@ -94,7 +94,8 @@ for (const file of list.toString().split("\0")) {
   );
 }
 for (const { file, advisory } of known.values()) {
-  if (!seen.has(file)) (advisory ? warnings : problems).push(`${file}: listed as guarded, holds nothing`);
+  if (!seen.has(file))
+    (advisory ? warnings : problems).push(`${file}: listed as guarded, holds nothing`);
 }
 for (const warning of warnings) console.warn(`Warning: ${warning}`);
 for (const [, ...targets] of icons)

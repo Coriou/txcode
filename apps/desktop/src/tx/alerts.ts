@@ -51,8 +51,9 @@ export const installAlerts = Effect.fn("desktop.tx.installAlerts")(function* () 
       ),
       Effect.flatMap((raw) => (raw === null ? Effect.succeed(null) : decodeDocument(raw))),
     );
+  const encode = (choices: typeof Choices.Type) => `${JSON.stringify(choices, null, 2)}\n`;
   const save = (choices: typeof Choices.Type) =>
-    writeFileStringAtomically({ filePath, contents: `${JSON.stringify(choices, null, 2)}\n` });
+    writeFileStringAtomically({ filePath, contents: encode(choices) });
 
   let current: typeof Choices.Type | null = null;
   let problem = ALERTS_FILE_NAME;
@@ -71,8 +72,8 @@ export const installAlerts = Effect.fn("desktop.tx.installAlerts")(function* () 
         if (Object.keys(choices).length) {
           problem = ALERTS_FILE_NAME;
           yield* save(choices);
-          const copy = yield* read(filePath);
-          if (JSON.stringify(copy) !== JSON.stringify(choices)) return yield* invalid;
+          const copy = yield* fileSystem.readFileString(filePath);
+          if (copy !== encode(choices)) return yield* invalid;
           current = choices;
         }
       }

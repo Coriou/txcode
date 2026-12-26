@@ -300,8 +300,7 @@ export function startThreadNotifications(
           mode,
           isThreadPopoutFocused(ref),
         );
-    const fallback = (): void =>
-      present(environmentId, { ...state, toastOnly: true }, kind, m);
+    const fallback = (): void => present(environmentId, { ...state, toastOnly: true }, kind, m);
     if (!state.toastOnly && hasNotificationSound(mode)) {
       void playNotificationSound(kind, () =>
         hasNotificationSound(getClientSettings().notificationMode),

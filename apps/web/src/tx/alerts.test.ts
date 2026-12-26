@@ -1,6 +1,13 @@
 import { assert, describe, it, vi } from "vite-plus/test";
 
-import { decideAlert, readChoices, saveChoice, systemAlert, writeChoices } from "./alerts";
+import {
+  decideAlert,
+  importAlerts,
+  readChoices,
+  saveChoice,
+  systemAlert,
+  writeChoices,
+} from "./alerts";
 
 const focused = { focused: true, onScreen: false } as const;
 
@@ -65,6 +72,26 @@ it("can switch approvals back on after importing foreground kinds", async () => 
     await saveChoice("approval", false);
     await saveChoice("approval", true);
     assert.equal(decideAlert(readChoices(saved), { kind: "approval", ...focused }), "show");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("verifies the browser copy and preserves a later change on the next import", () => {
+  const key = "txcode:alerts:v1";
+  const storage = new Map([["t3code:client-settings:v1", '{"notifyOnFailure":false}']]);
+  vi.stubGlobal("localStorage", {
+    getItem: (name: string) => storage.get(name) ?? null,
+    setItem: (name: string, value: string) => storage.set(name, value),
+  });
+  try {
+    const imported = importAlerts();
+    assert.isFalse(imported?.notifyOnFailure);
+    assert.equal(storage.get(key), JSON.stringify(imported));
+    storage.set(key, '{"notifyOnFailure":true}');
+    assert.isTrue(importAlerts()?.notifyOnFailure);
+    storage.set(key, "{}");
+    assert.throws(importAlerts);
   } finally {
     vi.unstubAllGlobals();
   }
