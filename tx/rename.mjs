@@ -10,6 +10,8 @@ import { change, guard, guarded, icons, leave } from "./names.mjs";
 const root = process.argv[2];
 if (!root) throw new Error("Usage: node tx/rename.mjs <throwaway copy>");
 const problems = [];
+const warnings = [];
+const edits = [];
 const texts = new Map();
 const read = (file) => {
   if (!texts.has(file)) {
@@ -33,17 +35,21 @@ function inComment(file, text, offset) {
   return offset < token.getStart(source);
 }
 
-for (const { file, find, count, why } of [...change, ...leave]) {
+for (const entry of [...change, ...leave]) {
+  const { file, find, count, why, advisory } = entry;
+  const issues = advisory ? warnings : problems;
+  const before = issues.length;
   const text = read(file);
   const found = text.split(find).length - 1;
   for (let at = text.indexOf(find); at >= 0; at = text.indexOf(find, at + find.length)) {
     if (inComment(file, text, at + find.search(/\S/)))
-      problems.push(`${file}: in a comment (${why})`);
+      issues.push(`${file}: in a comment (${why})`);
   }
   if (found !== count)
-    problems.push(`${file}: ${found} instead of ${count} of ${JSON.stringify(find)} (${why})`);
+    issues.push(`${file}: ${found} instead of ${count} of ${JSON.stringify(find)} (${why})`);
+  if (issues.length === before && "put" in entry) edits.push(entry);
 }
-for (const { file, find, put } of change)
+for (const { file, find, put } of edits)
   texts.set(
     file,
     read(file).replaceAll(find, () => put),
@@ -72,12 +78,25 @@ for (const file of list.toString().split("\0")) {
     .digest("hex")
     .slice(0, 8);
   if (known.get(file)?.lines === `${lines.length}-${print}`) continue;
-  problems.push(
+  // Allow cosmetic drift, never a new home, profile or sign-in key in an advisory file.
+  const entry = known.get(file);
+  const sensitive = lines.some((line) =>
+    guard.test(
+      line
+        .replaceAll("com.t3tools", "")
+        .replace('t3code:desktop-welcome-sign-in-skipped:v1"', "")
+        .replace(/\.t3(?=\/wsl-runtime["}]|\}\/wsl-runtime|\/sparse-checkout"| by default)/, ""),
+    ),
+  );
+  const issues = entry?.advisory && !sensitive ? warnings : problems;
+  issues.push(
     `${file}: guarded names not in the list, "${lines.length}-${print}"\n    ${lines.join("\n    ")}`,
   );
 }
-for (const file of known.keys())
-  if (!seen.has(file)) problems.push(`${file}: listed as guarded, holds nothing`);
+for (const { file, advisory } of known.values()) {
+  if (!seen.has(file)) (advisory ? warnings : problems).push(`${file}: listed as guarded, holds nothing`);
+}
+for (const warning of warnings) console.warn(`Warning: ${warning}`);
 for (const [, ...targets] of icons)
   for (const target of targets)
     if (!NodeFS.existsSync(NodePath.join(root, target)))
@@ -87,7 +106,7 @@ if (problems.length > 0) {
   console.error(`Nothing written. ${problems.length} surprise(s):\n- ${problems.join("\n- ")}`);
   process.exit(1);
 }
-for (const file of new Set(change.map((entry) => entry.file)))
+for (const file of new Set(edits.map((entry) => entry.file)))
   NodeFS.writeFileSync(NodePath.join(root, file), read(file));
 for (const [name, ...targets] of icons)
   for (const target of targets)
@@ -96,5 +115,5 @@ for (const [name, ...targets] of icons)
       NodePath.join(root, target),
     );
 console.log(
-  `${change.length} changes, ${leave.length + guarded.length} left alone, ${icons.length} icons.`,
+  `${edits.length} changes, ${leave.length + guarded.length} left alone, ${icons.length} icons.`,
 );

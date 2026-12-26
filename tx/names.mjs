@@ -1,4 +1,4 @@
-// What makes a package Tx Code instead of T3 Code. Read by rename.mjs, which stops on any surprise.
+// Package identities. Advisory entries may drift without affecting Mac data or updates.
 // `find` is exact text, `count` how often the file holds it, `put` its replacement in every place.
 const packager = "scripts/build-desktop-artifact.ts";
 const desktop = "apps/desktop/src";
@@ -33,7 +33,7 @@ export const change = [
   { file: packager, find: '?? "T3 Code")', count: 1, put: '?? "Tx Code")', why: "App file name, fallback" },
   { file: "apps/desktop/package.json", find: '"productName": "T3 Code (Beta)"', count: 1, put: '"productName": "Tx Code"', why: "App file name, stable" },
   { file: packager, find: '"T3-Code-${version}-${arch}.${ext}"', count: 1, put: '"Tx-Code-${version}-${arch}.${ext}"', why: "Download name the updater script expects" },
-  { file: `${desktop}/app/DesktopEnvironment.ts`, find: 'isDevelopment ? "com.t3tools.t3code.dev" : "com.t3tools.t3code"', count: 1, put: 'isDevelopment ? "net.coriou.txcode.dev" : "net.coriou.txcode"', why: "Windows app id" },
+  { file: `${desktop}/app/DesktopEnvironment.ts`, find: 'isDevelopment ? "com.t3tools.t3code.dev" : "com.t3tools.t3code"', count: 1, put: 'isDevelopment ? "net.coriou.txcode.dev" : "net.coriou.txcode"', advisory: true, why: "Windows app id" },
 
   // The background service, so that ours never replaces the official one.
   { file: `${server}/cloud/bootService.ts`, find: 'BOOT_SERVICE_NAME = "t3code"', count: 1, put: 'BOOT_SERVICE_NAME = "txcode"', why: "Service name" },
@@ -65,21 +65,21 @@ export const change = [
   { file: sqlite, find: 'if (input.operation === "exec") {', count: 1, put: 'if (input.operation === "exec") {\n    if (protectedDatabase(databasePath)) return yield* new SqliteStateSharedHomeMutationError();', why: "No writes to live data" },
 
   // Visible names that carry no translation.
-  { file: packager, find: '"T3 Code connects to devices', count: 1, put: '"Tx Code connects to devices', why: "Permission text" },
-  { file: packager, find: '"Commands you run in T3 Code', count: 3, put: '"Commands you run in Tx Code', why: "Permission texts" },
-  { file: packager, find: '"T3 Code captures the active window', count: 1, put: '"Tx Code captures the active window', why: "Permission text" },
-  { file: packager, find: '"T3 Code lets commands run', count: 3, put: '"Tx Code lets commands run', why: "Permission texts" },
-  { file: packager, find: '"T3 Code transcribes', count: 1, put: '"Tx Code transcribes', why: "Permission text" },
-  { file: packager, find: 'name: "T3 Code",\n          schemes', count: 2, put: 'name: "Tx Code",\n          schemes', why: "Name shown for links" },
+  { file: packager, find: '"T3 Code connects to devices', count: 1, put: '"Tx Code connects to devices', advisory: true, why: "Permission text" },
+  { file: packager, find: '"Commands you run in T3 Code', count: 3, put: '"Commands you run in Tx Code', advisory: true, why: "Permission texts" },
+  { file: packager, find: '"T3 Code captures the active window', count: 1, put: '"Tx Code captures the active window', advisory: true, why: "Permission text" },
+  { file: packager, find: '"T3 Code lets commands run', count: 3, put: '"Tx Code lets commands run', advisory: true, why: "Permission texts" },
+  { file: packager, find: '"T3 Code transcribes', count: 1, put: '"Tx Code transcribes', advisory: true, why: "Permission text" },
+  { file: packager, find: 'name: "T3 Code",\n          schemes', count: 2, put: 'name: "Tx Code",\n          schemes', advisory: true, why: "Name shown for links" },
   { file: `${desktop}/app/DesktopEnvironment.ts`, find: 'APP_BASE_NAME = "T3 Code"', count: 1, put: 'APP_BASE_NAME = "Tx Code"', why: "Window and menu" },
-  { file: `${desktop}/backend/DesktopLocalEnvironmentAuth.ts`, find: '"T3 Code Desktop"', count: 1, put: '"Tx Code Desktop"', why: "Name in the list of connected devices" },
+  { file: `${desktop}/backend/DesktopLocalEnvironmentAuth.ts`, find: '"T3 Code Desktop"', count: 1, put: '"Tx Code Desktop"', advisory: true, why: "Name in the list of connected devices" },
   { file: "apps/web/src/branding.ts", find: '?? "T3 Code"', count: 1, put: '?? "Tx Code"', why: "Name in a browser" },
   { file: "apps/web/src/components/T3Wordmark.tsx", find: "ZM86.7253 93.96C82.832 93.96 78.9653 93.4533 75.1253 92.44C71.2853 91.3733 68.032 89.88 65.3653 87.96L70.4053 78.04C72.5386 79.5867 75.0186 80.8133 77.8453 81.72C80.672 82.6267 83.5253 83.08 86.4053 83.08C89.6586 83.08 92.2186 82.44 94.0853 81.16C95.952 79.88 96.8853 78.12 96.8853 75.88C96.8853 73.7467 96.0586 72.0667 94.4053 70.84C92.752 69.6133 90.0853 69 86.4053 69H80.4853V60.44L96.0853 42.76L97.5253 47.4H68.1653V37H107.365V45.4L91.8453 63.08L85.2853 59.32H89.0453C95.9253 59.32 101.125 60.8667 104.645 63.96C108.165 67.0533 109.925 71.0267 109.925 75.88C109.925 79.0267 109.099 81.9867 107.445 84.76C105.792 87.48 103.259 89.6933 99.8453 91.4C96.432 93.1067 92.0586 93.96 86.7253 93.96Z", count: 1, put: "ZM65.925 51H81.565L109.925 93H94.285ZM65.925 93L94.285 51H109.925L81.565 93Z", why: "Logo in the sidebar: the 3 becomes an x" },
   { file: "apps/web/src/components/sidebar/SidebarChrome.tsx", find: 'aria-label="T3"', count: 1, put: 'aria-label="Tx"', why: "The logo, read aloud" },
   { file: "apps/web/vite.config.ts", find: 'baseName: "T3 Code"', count: 1, put: 'baseName: "Tx Code"', why: "Browser tab" },
   { file: "apps/web/index.html", find: "T3 Code", count: 4, put: "Tx Code", why: "Start screen" },
-  { file: "apps/web/public/manifest.webmanifest", find: '"T3 Code"', count: 2, put: '"Tx Code"', why: "Name on a phone's home screen" },
-  { file: "apps/desktop/resources/dmg/dmg-background-nightly.svg", find: "T3 Code", count: 1, put: "Tx Code", why: "Installer window" },
+  { file: "apps/web/public/manifest.webmanifest", find: '"T3 Code"', count: 2, put: '"Tx Code"', advisory: true, why: "Name on a phone's home screen" },
+  { file: "apps/desktop/resources/dmg/dmg-background-nightly.svg", find: "T3 Code", count: 1, put: "Tx Code", advisory: true, why: "Installer window" },
 ];
 
 // Changing one of these loses data, breaks a link or breaks another machine.
@@ -106,27 +106,27 @@ export const guarded = [
   { file: seed, lines: "7-efae7cc3", why: "Development database and its source" },
   { file: sqlite, lines: "2-eb96ac56", why: "Development database" },
   { file: "apps/web/src/cloud/dpop.ts", lines: "1-38f40af0", why: "Sign-in database" },
-  { file: "apps/web/src/components/onboarding/DesktopSignInStep.tsx", lines: "1-9875ded5", why: "Sign-in prompt" },
-  { file: "apps/desktop/resources/linux/com.t3tools.t3code.metainfo.xml", lines: "2-e4646ac5", why: "Linux only" },
-  { file: "apps/desktop/src/app/DesktopEarlyElectronStartup.ts", lines: "1-e28ec16b", why: "Linux only" },
-  { file: "apps/desktop/src/snapShot/KdeSnapShot.ts", lines: "1-da96d510", why: "Linux only" },
-  { file: "apps/desktop/src/snapShot/linuxCaptureSession.ts", lines: "1-f951d4f4", why: "Linux only" },
-  { file: "apps/desktop/src/wsl/DesktopWslEnvironment.ts", lines: "1-ed1bbd10", why: "Inside Windows' Linux" },
-  { file: "apps/desktop/src/wsl/wslCliCommand.ts", lines: "1-4cc27797", why: "Inside Windows' Linux" },
+  { file: "apps/web/src/components/onboarding/DesktopSignInStep.tsx", lines: "1-9875ded5", advisory: true, why: "Sign-in prompt" },
+  { file: "apps/desktop/resources/linux/com.t3tools.t3code.metainfo.xml", lines: "2-e4646ac5", advisory: true, why: "Linux only" },
+  { file: "apps/desktop/src/app/DesktopEarlyElectronStartup.ts", lines: "1-e28ec16b", advisory: true, why: "Linux only" },
+  { file: "apps/desktop/src/snapShot/KdeSnapShot.ts", lines: "1-da96d510", advisory: true, why: "Linux only" },
+  { file: "apps/desktop/src/snapShot/linuxCaptureSession.ts", lines: "1-f951d4f4", advisory: true, why: "Linux only" },
+  { file: "apps/desktop/src/wsl/DesktopWslEnvironment.ts", lines: "1-ed1bbd10", advisory: true, why: "Inside Windows' Linux" },
+  { file: "apps/desktop/src/wsl/wslCliCommand.ts", lines: "1-4cc27797", advisory: true, why: "Inside Windows' Linux" },
   { file: "apps/server/src/device/SshDeviceHost.ts", lines: "1-d971afc7", why: "Folder on the other machine" },
   { file: "apps/server/src/device/sshDevice.raw.cjs", lines: "1-3fe3fb21", why: "Folder on the other machine" },
   { file: "packages/ssh/src/tunnel.ts", lines: "12-50e7dfc4", why: "Folder on the other machine, shared with the official app" },
   { file: "apps/server/src/policy/policyTemplates.ts", lines: "3-91b6bde9", why: "Administrators' policies" },
   { file: "packages/shared/src/managedPolicyFile.ts", lines: "1-783e5f6b", why: "Administrators' policies" },
   { file: "apps/server/src/project/AgentSessionScanner.ts", lines: "1-e69c3e8a", why: "Recognises the official app's worktrees" },
-  { file: "apps/server/src/workflows/Workflows.ts", lines: "1-f7d6a9ab", why: "Help text" },
-  { file: "packages/contracts/src/t3ProjectFile.ts", lines: "1-d8be1771", why: "Folder inside a project" },
+  { file: "apps/server/src/workflows/Workflows.ts", lines: "1-f7d6a9ab", advisory: true, why: "Help text" },
+  { file: "packages/contracts/src/t3ProjectFile.ts", lines: "1-d8be1771", advisory: true, why: "Folder inside a project" },
   { file: "packages/shared/src/devHome.ts", lines: "1-3b3c2b3e", why: "Folder inside a project" },
-  { file: "apps/web/public/.well-known/apple-app-site-association.json", lines: "3-f7eda0f7", why: "The phone app" },
-  { file: "apps/web/public/.well-known/assetlinks.json", lines: "4-3b54c594", why: "The phone app" },
-  { file: "apps/web/src/components/settings/MobileAppSettingsRow.tsx", lines: "1-89e786ce", why: "The phone app" },
-  { file: "packages/client-runtime/src/appStore.ts", lines: "1-a4035905", why: "The phone app" },
-  { file: "scripts/build-desktop-artifact.ts", lines: "2-b87b2f0d", why: "Linux only" },
+  { file: "apps/web/public/.well-known/apple-app-site-association.json", lines: "3-f7eda0f7", advisory: true, why: "The phone app" },
+  { file: "apps/web/public/.well-known/assetlinks.json", lines: "4-3b54c594", advisory: true, why: "The phone app" },
+  { file: "apps/web/src/components/settings/MobileAppSettingsRow.tsx", lines: "1-89e786ce", advisory: true, why: "The phone app" },
+  { file: "packages/client-runtime/src/appStore.ts", lines: "1-a4035905", advisory: true, why: "The phone app" },
+  { file: "scripts/build-desktop-artifact.ts", lines: "2-b87b2f0d", advisory: true, why: "Linux only" },
 ];
 
 // Ours, copied over upstream's.

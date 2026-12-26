@@ -46,7 +46,10 @@ NodeTest.before(() => {
 });
 NodeTest.after(() => NodeFS.rmSync(copy, { recursive: true, force: true }));
 
+const prompt = "apps/web/src/components/onboarding/DesktopSignInStep.tsx";
 const surprises = {
+  "a new path in an advisory file": [prompt, (s) => s + '\nconst x = ".t3";'],
+  "a new key in an advisory file": [prompt, (s) => s + '\nconst x = "t3code:token";'],
   "a profile generation": ["apps/server/src/config.ts", (s) => s + '\nconst x = "t3code-v3";'],
   "a new data path": ["apps/server/src/config.ts", (s) => s + '\nconst x = ".t3-data";'],
   "a sign-in key": ["apps/web/src/cloud/dpop.ts", (s) => s.replace("cloud-auth", "cloud-login")],
@@ -85,6 +88,16 @@ for (const [title, [file, change]] of Object.entries(surprises)) {
     NodeAssert.equal(git("diff"), before);
   });
 }
+
+NodeTest.test("warns on a display edit and a changed prompt", (t) => {
+  t.after(() => git("checkout", "-q", "--", "."));
+  edit(prompt, (s) => s.replace("SKIPPED_STORAGE_KEY", "OTHER"));
+  const file = "apps/web/public/manifest.webmanifest";
+  edit(file, (s) => s.replace("T3 Code", "New name"));
+  const { status, stderr } = rename();
+  NodeAssert.equal(status, 0, stderr);
+  NodeAssert.ok(stderr.includes(prompt) && stderr.includes(file), stderr);
+});
 
 NodeTest.test("renames an untouched copy", () => {
   const { status, stderr } = rename();
