@@ -239,12 +239,18 @@ try {
       NodeAssert.ok(path.endsWith("L81.565 93Z"));
       await page.getByLabel("Settings", { exact: true }).first().click();
       await page.getByLabel("Failure alerts").scrollIntoViewIfNeeded();
-      await page.screenshot({ path: NodePath.resolve(frames, "settings.png"), animations: "disabled" });
+      await page.screenshot({
+        path: NodePath.resolve(frames, "settings.png"),
+        animations: "disabled",
+      });
       await page.goto(origin + "/wrapped");
       const mark = page.locator(".wr-mark path");
       await mark.waitFor();
       NodeAssert.equal(await mark.getAttribute("d"), path);
-      await page.screenshot({ path: NodePath.resolve(frames, "wrapped.png"), animations: "disabled" });
+      await page.screenshot({
+        path: NodePath.resolve(frames, "wrapped.png"),
+        animations: "disabled",
+      });
     });
     await open(false, moved, async ({ row, drag, checkOrder }) => {
       await drag("Typography", row("Navigation"));

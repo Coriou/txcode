@@ -308,6 +308,8 @@ jobs:
       - name: Exercise Oh My Pi in the package with a local model fixture
         shell: bash
         run: python3 -u tx/check/omp.py "$RUNNER_TEMP/check/new/Tx Code.app" | tee -a "$RUNNER_TEMP/package.log"
+      - name: Sign the staged copy with a throwaway key and reject wrong identities
+        run: python3 tx/check/sign.py "$RUNNER_TEMP/check/new/Tx Code.app"
       - name: List failed package checks
         if: failure()
         run: |
