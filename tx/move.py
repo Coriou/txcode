@@ -98,9 +98,10 @@ def sizes(entries):
     return {k: v[0] for k, v in entries.items()}
 
 
-def space(folder, entries):
+def space(folder, entries, incoming=False):
     total = sum(v or 0 for v in entries.values())
     floor = max(FLOOR, (total + 500_000_000) * 31 // 10 + 2_000_000_000)
+    floor += total if incoming else 0
     need(shutil.disk_usage(folder).free >= floor, f"need {floor} free bytes")
     return total, floor
 
@@ -490,21 +491,19 @@ class Move:
             tick()
             layout, check, events = json.loads(job.stdout.readline(64 << 20))
             need(check == signature and events == self.state["events"], "wrong archive")
-            space(slot, layout)
+            space(slot, layout, incoming=True)
             need(transfer(layout, job.stdout, slot, tick) == signature and job.wait(timeout=60) == 0,
                  "restore interrupted")
+            before = self.snapshot(slot)
+            need(sizes(before) == layout, "unexpected restored entry")
             need(transfer(layout, slot, None, tick) == signature, "restore readback failed")
-            roots = {k: slot / k for k in ROOTS}
-            need(sizes(inventory(roots)) == layout, "unexpected restored entry")
-            for db in (DB, "state.sqlite"):
-                (slot / "data" / (db + "-shm")).unlink(missing_ok=True)
-            return slot
+            return slot, digest(before)
         finally:
             signal.alarm(0)
             job.stdin.close()
             job.stdout.close()
 
-    def release(self, data, app, which):
+    def release(self, data, app, which, expected):
         self.blocked()
         need(app.resolve(strict=True) == app and app.is_dir(), "unexpected parked app")
         app.chmod(0o755)
@@ -512,8 +511,11 @@ class Move:
             self.verify_app(app, which)
         finally:
             app.chmod(0o200)
-        if which == "new":
-            need(digest(self.snapshot(data)) == self.state["before"], "changed after backup")
+        need(digest(self.snapshot(data)) == expected, "changed after backup")
+        if which == "old" and self.route == "full":
+            need(digest(self.snapshot(self.work / "newer")) == self.state["newer"], "later work changed")
+            for db in (DB, "state.sqlite"):
+                (data / "data" / (db + "-shm")).unlink(missing_ok=True)
         self.mark("releasing " + which, data=data.name, bundle=str(app))
         for key in ROOTS:
             exchange(self.live[key], data / key)
@@ -540,7 +542,7 @@ class Move:
             self.mark("saved", before=before, receipt=receipt, events=events)
         elif step == "swap":
             need(phase == "saved", "no verified backup")
-            self.release(self.work / "original", self.work / APP, "new")
+            self.release(self.work / "original", self.work / APP, "new", state["before"])
         elif step == "verify":
             need(phase in ("possible migration", "returned"), "no completed swap")
             which = "new" if phase == "possible migration" else "old"
@@ -571,16 +573,15 @@ class Move:
             newer, receipt, events = self.send(slot, self.plan["new"]["history"])
             if self.route == "short":
                 self.mark("short return", events=events)
-                self.release(slot, original / APP, "old")
+                self.release(slot, original / APP, "old", newer)
                 return
             self.mark("sealed", newer=newer, later=receipt)
             print("recovery approval", digest(s))
             return
         need(phase in ("sealed", "recovery incomplete") and restore == digest(s),
              "fresh recovery approval required")
-        slot = self.receive(s["receipt"])
-        need(digest(self.snapshot(self.work / "newer")) == s["newer"], "later work changed")
-        self.release(slot, original / APP, "old")
+        slot, restored = self.receive(s["receipt"])
+        self.release(slot, original / APP, "old", restored)
 
 
 if __name__ == "__main__":

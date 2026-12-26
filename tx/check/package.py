@@ -31,7 +31,7 @@ CATCHES = {
     "profile": {"decoy t3code-v2 unchanged", "local storage is kept"},
     "feed": {"the package has no update address", "our updater script accepts it"},
     "name": {"the saved connection is read", "no other keychain item appears",
-             "both use the same keychain item", "exact package name"},
+             "both use the same keychain item", "exact package name", "our updater script accepts it"},
 }[wrong]
 PORT = "9333"
 here = Path(__file__).resolve().parent
@@ -265,7 +265,7 @@ from move import identity as check_bundle
 
 def accepts(expected):
     try:
-        check_bundle(new, {"version": expected, "commit": must("git", "rev-parse", "HEAD").strip()}, "0" * 40, staged=True)
+        check_bundle(new.resolve(), {"version": expected, "commit": must("git", "rev-parse", "HEAD").strip()}, "0" * 40, staged=True)
         return True
     except (ValueError, KeyError, subprocess.CalledProcessError):
         return False

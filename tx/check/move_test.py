@@ -107,6 +107,10 @@ def run_case(root, fault):
             (work / "original/desktop/draft").write_text("edited")
             return local_peer(*args)
         m.connect = changed
+    if fault == "edited short return":
+        plan["compatible"] = dict(pair=m.digest([plan["old"], plan["new"]]), writesReviewed=True,
+                                  bothProfilesRoundTrip=True, acceptedRecovery="2026-01-01")
+        (work / "plan.json").write_bytes(m.encode(plan))
     if fault == "disk":
         plan["vault"] = os.environ["SMALL_VAULT"]
         (work / "plan.json").write_bytes(m.encode(plan))
@@ -132,6 +136,12 @@ def run_case(root, fault):
         step("swap")
         assert opened.call_count == 1
     step("verify", True)
+    if fault in ("edited short return", "edited restore"):
+        def edit(self, path, which):
+            if which == "old":
+                entry = work / self.state.get("destination", "newer") / "desktop/draft"
+                entry.write_text("edited")
+        m.Move.verify_app = edit
     step("back")
     s = m.Move(work).state
     approval = m.digest(s)
@@ -227,6 +237,7 @@ os._exit(0)
         ("changed later", "saved"), ("releasing new", "releasing new"),
         ("possible migration", "possible migration"), ("verified new", "verified new"),
         ("recovery incomplete", "recovery incomplete"), ("corrupt", "recovery incomplete"),
+        ("edited short return", "short return"), ("edited restore", "recovery incomplete"),
         ("undo", "hold undone"), ("normal", "returned"),
     ]:
         target = root / fault
@@ -238,14 +249,16 @@ os._exit(0)
             assert actual == phase, job.stderr
             if fault in ("cut", "change"):
                 assert not list((target / "vault").glob("*/complete"))
-            if fault in ("corrupt", "recovery incomplete", "changed later", "change", "disk", "cut"):
+            if fault in ("corrupt", "recovery incomplete", "changed later", "change", "disk", "cut",
+                         "edited short return", "edited restore"):
                 for entry in ("Tx Code.app", ".txcode/userdata", "Library/Application Support/txcode-v2"):
                     assert not os.access(target / entry, os.X_OK)
             if fault in ("normal", "undo"):
                 assert job.returncode == 0, job.stderr
-            elif fault in ("cut", "change", "disk", "changed later", "corrupt"):
+            elif fault in ("cut", "change", "disk", "changed later", "corrupt", "edited short return", "edited restore"):
                 expected = {"cut": "transfer cut", "change": "source changed", "disk": "vault full",
-                            "changed later": "changed after backup", "corrupt": "restore interrupted"}[fault]
+                            "changed later": "changed after backup", "corrupt": "restore interrupted",
+                            "edited short return": "changed after backup", "edited restore": "changed after backup"}[fault]
                 assert job.returncode and expected in job.stderr, job.stderr
             else:
                 assert job.returncode == -signal.SIGKILL, job.stderr

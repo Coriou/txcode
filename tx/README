@@ -28,7 +28,8 @@ Use an independent Terminal with Python 3.11 or newer. Keep the two scripts
 move.py and sign.py together outside the app and both data directories.
 The app, both directories and a new private work directory (0700) must be
 on the same volume. Keep the last update's directory for the way back.
-Never run a second update during an unverified move.
+Never run a second update during an unverified move. Reserve the reported
+free-space floor throughout, plus staging, migration and one full restore.
 
 Build evidence
 Check the reviewed run, package commit (distinct from the fork revision),
@@ -76,7 +77,8 @@ Run python3 -IB move.py STEP WORK using the absolute work directory.
    alerts and schedules separately. Open the returned app manually, check
    the same items and run verify --validated.
 
-On interruption use check and read state.json. Keep closed. Do not retry
+On interruption use check and read state.json. If staging stopped, lock the
+signing keychain and check for a mounted image. Keep closed. Do not retry
 a launch or remove locks, partial archives or data by hand. During release
 compare each recorded guard and original inode with both paths. A partial
 exchange, failed migration or ambiguous state needs independent recovery
