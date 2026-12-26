@@ -32,8 +32,9 @@ def fixture(root):
     history = [[i, "sample"] for i in range(1, 134)]
     old = dict(commit="0"*40, tree="1"*40, history=history, dmg="3"*64, sources="2"*64, version="1.5954")
     new = dict(old, commit="1"*40, version="1.6805")
-    plan = dict(app=str(app), old=old, new=new, vault=str(vault), readerReviewed=True,
+    plan = dict(app=str(app), old=old, new=new, vault=str(vault), knownHosts=str(work / "host"), host="fixture.invalid", readerReviewed=True,
                 encryptedVault=True, maintenanceApproved=True)
+    (work / "host").write_text("fixture")
     (work / "plan.json").write_bytes(m.encode(plan))
     (data / "settings.json").write_text('{"worktreeCleanup":{"mode":"off"}}')
     (desktop / "draft").write_text("sample")

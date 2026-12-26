@@ -99,11 +99,12 @@ def close():
 def plan(name, before, after, image):
     folder = work / name
     folder.mkdir(mode=0o700)
-    row = dict(app=str(app), image=str(image), vault=str(vault), old=before, new=after, certificate=fingerprint,
+    row = dict(app=str(app), image=str(image), vault=str(vault), knownHosts=str(folder / "host"), host="fixture.invalid", old=before, new=after, certificate=fingerprint,
                keychain=str(chain), encryptedVault=True, readerReviewed=True, maintenanceApproved=True)
     if before == a:
         row["compatible"] = dict(pair=m.digest([before, after]), writesReviewed=True,
                                  bothProfilesRoundTrip=True, acceptedRecovery="2026-01-01")
+    (folder / "host").write_text("fixture")
     (folder / "plan.json").write_bytes(m.encode(row))
     return folder
 

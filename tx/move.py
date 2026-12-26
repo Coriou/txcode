@@ -161,6 +161,13 @@ def inspect(data, history, proof=False, live=False):
 def transfer(layout, source, target, tick=None):
     """A closed list of files. No extract, path from a shell, or second source reader."""
     hashes = {}
+    def regular(path, flags):
+        fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
+        info = os.fstat(fd)
+        if not (stat.S_ISREG(info.st_mode) and info.st_nlink == 1):
+            os.close(fd)
+            raise ValueError("unsafe input")
+        return fd
     for key, size in sorted(layout.items()):
         root, *parts = key.split("/")
         need(root in ROOTS and all(p not in ("", ".", "..") for p in parts), "unsafe member")
@@ -170,7 +177,7 @@ def transfer(layout, source, target, tick=None):
             continue
         need(parts and isinstance(size, int) and size >= 0, "invalid length")
         h = hashlib.sha256()
-        reader = (source / key).open("rb", buffering=0) if isinstance(source, Path) else source
+        reader = open(source / key, "rb", buffering=0, opener=regular) if isinstance(source, Path) else source
         writer = (target / key).open("xb") if isinstance(target, Path) else target
         try:
             while size:
@@ -232,8 +239,16 @@ def peer(vault, ticket, operation):
         need(transfer(layout, archive, out) == signature, "archive changed")
 
 
+def destination(plan):
+    need(re.fullmatch(r"[a-zA-Z0-9_][\w.@-]*", plan["host"]) and Path(plan["vault"]).is_absolute(),
+         "bad destination")
+    hosts = Path(plan["knownHosts"])
+    need(hosts.resolve(strict=True) == hosts and hosts.is_file() and hosts.stat().st_size
+         and not (hosts.stat().st_mode & 0o022), "private host pin required")
+
+
 def connect(plan, ticket, operation):
-    need(re.fullmatch(r"[a-zA-Z0-9_][\w.@-]*", plan["host"]), "bad destination")
+    destination(plan)
     code = "__name__ = 'peer'\n" + Path(__file__).read_text() + "\npeer(Path(sys.argv[1]), *sys.argv[2:])"
     remote = shlex.join(["python3", "-IB", "-c", code, plan["vault"], ticket, operation])
     return sp.Popen(["/usr/bin/ssh", "-T", "-F", "/dev/null", "-oBatchMode=yes", "-oForwardAgent=no",
@@ -261,14 +276,17 @@ def quiet(paths):
 def quit_app(app):
     script = """ObjC.import('AppKit')
     function run(argv) {
-      const running = () => $.NSRunningApplication.runningApplicationsWithBundleIdentifier('net.coriou.txcode')
+      const running = () => {
+        const all = $.NSRunningApplication.runningApplicationsWithBundleIdentifier('net.coriou.txcode')
+        return Array.from({length: Number(all.count)}, (_, i) => all.objectAtIndex(i)).filter(a => Number(a.activationPolicy) === 0)
+      }
       const apps = running()
-      if (!apps.count) return
-      const app = apps.objectAtIndex(0)
-      if (apps.count !== 1 || ObjC.unwrap(app.bundleURL.path) !== argv[0] || !app.terminate)
-        throw Error('Cannot safely quit')
-      for (let i=0; i<60 && running().count; ++i) delay(1)
-      if (running().count) throw Error('Still running')
+      if (!apps.length) return
+      if (apps.length !== 1) throw Error('More than one desktop')
+      if (ObjC.unwrap(apps[0].bundleURL.path) !== argv[0]) throw Error('Wrong running application')
+      apps[0].terminate
+      for (let i=0; i<60 && running().length; ++i) delay(1)
+      if (running().length) throw Error('Still running')
     }"""
     sp.run(["osascript", "-l", "JavaScript", "-", app], input=script, text=True, check=True, timeout=70)
 
@@ -359,7 +377,8 @@ class Move:
         need(self.live[APP].name == APP and not (self.live[APP].parent / "Tx Code (Nightly).app").exists(),
              "ambiguous installation")
         for path in self.live.values():
-            need(path.resolve(strict=True) == path and path.is_dir() and path.stat().st_dev == work.stat().st_dev
+            need(path.resolve(strict=True) == path and path.is_dir() and path.stat().st_uid == os.getuid()
+                 and path.stat().st_dev == work.stat().st_dev
                  and not (work.is_relative_to(path) or path.is_relative_to(work)), "unsafe path or volume")
 
     def mark(self, phase, **fields):
@@ -377,6 +396,8 @@ class Move:
             return
         roots = {k: self.live[k] for k in ROOTS}
         print("profile bytes, minimum free", space(self.work, sizes(inventory(roots, live=True))))
+        if self.route == "full":
+            destination(self.plan)
         self.verify_app(self.live[APP], "old")
         check_image(self.plan)
         need(self.plan["maintenanceApproved"] is True and self.plan["encryptedVault"] is True
@@ -392,12 +413,12 @@ class Move:
         quiet(self.live.values())
         time.sleep(1)
         quiet(self.live.values())
+        self.verify_app(self.live[APP], "old" if name == "original" else "new")
         self.mark("blocking " + name, guards={k: (slot / k).stat().st_ino for k in self.live},
                   originals={k: p.stat().st_ino for k, p in self.live.items()})
+        self.live[APP].chmod(0o200)
         for key, path in self.live.items():
             exchange(path, slot / key)
-            if key == APP:
-                (slot / key).chmod(0o200)
         return slot
 
     def blocked(self):
@@ -469,6 +490,8 @@ class Move:
             need(transfer(layout, job.stdout, slot, tick) == signature and job.wait(timeout=60) == 0,
                  "restore interrupted")
             need(transfer(layout, slot, None, tick) == signature, "restore readback failed")
+            roots = {k: slot / k for k in ROOTS}
+            need(sizes(inventory(roots)) == layout, "unexpected restored entry")
             for db in (DB, "state.sqlite"):
                 (slot / "data" / (db + "-shm")).unlink(missing_ok=True)
             return slot
@@ -479,6 +502,7 @@ class Move:
 
     def release(self, data, app, which):
         self.blocked()
+        need(app.resolve(strict=True) == app and app.is_dir(), "unexpected parked app")
         app.chmod(0o755)
         try:
             self.verify_app(app, which)
