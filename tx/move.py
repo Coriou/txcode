@@ -2,7 +2,7 @@
 Review the pinned plan and read the recovery procedure before authorizing a step.
 """
 import argparse
-from contextlib import closing
+from contextlib import closing, ExitStack, contextmanager
 import ctypes
 import datetime
 import fcntl
@@ -69,7 +69,8 @@ def inventory(roots, issues=None, raw=False):
         directory = stat.S_ISDIR(s.st_mode)
         if not (directory or stat.S_ISREG(s.st_mode) and s.st_nlink == 1):
             if issues is not None:
-                need(not key.startswith("data/state") and not key.endswith(".json"), "Disconnect linked settings and databases.")
+                if key.startswith("data/") and key.count("/") == 1:
+                    need(not path.name.startswith("state") and path.suffix != ".json", "Disconnect linked settings and databases.")
                 if not (path.name.startswith("Singleton") and stat.S_ISLNK(s.st_mode)):
                     issues.add("Detach linked speech models in Settings. Disconnect other links and special files.")
                 return
@@ -95,12 +96,16 @@ def inventory(roots, issues=None, raw=False):
 def sizes(entries):
     return {k: v[0] for k, v in entries.items()}
 
-def space(folder, total, plan, returning=False, reserved=0):
+def available(folder):
+    return shutil.disk_usage(folder).free + sum(p.stat().st_size for p in folder.rglob("*") if p.is_file())
+
+def space(folder, total, plan, returning=False, resume=False):
     # 25 GB reserve, one restore, and on the way out 2 GB staging plus twice the measured migration peak.
     minimum = total + (25_000_000_000 if returning else 32_480_000_000)
     floor = max(plan.get("minimumFree", FLOOR), -(-minimum // 10**9) * 10**9)
     print("profile bytes, minimum free", total, floor)
-    need(shutil.disk_usage(folder).free + reserved >= floor, f"Free space until {floor} bytes are available.")
+    free = available(folder) if resume else shutil.disk_usage(folder).free
+    need(free >= floor, f"Free space until {floor} bytes are available.")
     return floor
 
 def inspect(data, history, issues=None, live=False, proof=False):
@@ -179,11 +184,12 @@ def transfer(layout, source, target, tick=None):
             continue
         need(parts and isinstance(size, int) and size >= 0, "invalid length")
         h = hashlib.sha256()
-        reader = open(source / key, "rb", buffering=0, opener=regular) if isinstance(source, Path) else source
-        writer = open(target / key, "a+b", opener=regular) if isinstance(target, Path) else target
-        if writer is not target:
-            writer.seek(0)
-        try:
+        with ExitStack() as stack:
+            def stream(root, mode):
+                return stack.enter_context(open(root / key, mode, opener=regular)) if isinstance(root, Path) else root
+            reader, writer = stream(source, "rb"), stream(target, "a+b")
+            if writer is not target:
+                writer.seek(0)
             while size:
                 n = min(CHUNK, size)
                 if tick:
@@ -198,14 +204,9 @@ def transfer(layout, source, target, tick=None):
                     if len(prefix) < n:
                         need(writer.write(block[len(prefix):]) == n - len(prefix), "short output")
                 size -= n
-            if reader is not source:
-                need(not reader.read(1), "source grew")
-        finally:
-            if reader is not source:
-                reader.close()
-            if writer is not target:
-                writer.close()
-                sync(target / key)
+            need(reader is source or not reader.read(1), "source grew")
+        if writer is not target:
+            sync(target / key)
         hashes[key] = h.hexdigest()
     if isinstance(target, Path):
         for key in reversed(sorted(layout)):
@@ -222,14 +223,14 @@ def peer(vault, ticket, operation):
     path = vault / ticket
     archive = path / "files"
     if operation == "put":
-        path.mkdir()
-        archive.mkdir()
+        scratch = path / "proof"
+        for folder in (path, archive, scratch):
+            folder.mkdir(exist_ok=True)
+            private(folder)
         layout, witness = json.loads(origin.readline(64 << 20))
-        need(shutil.disk_usage(path).free > 2.2 * sum(n or 0 for n in layout.values()) + 2e9, "vault full")
+        need(available(path) > 2.2 * sum(n or 0 for n in layout.values()) + 2e9, "vault full")
         signature = transfer(layout, origin, archive)
         need(origin.readline(100) == encode(signature), "unconfirmed stream")
-        scratch = path / "proof"
-        scratch.mkdir()
         need(signature == transfer(layout, archive, scratch) == transfer(layout, scratch, None), "restore mismatch")
         if witness:
             history, before = witness
@@ -258,6 +259,15 @@ def connect(plan, ticket, operation):
     return sp.Popen(["/usr/bin/ssh", "-T", "-F", "/dev/null", "-oBatchMode=yes", "-oForwardAgent=no",
                      "-oStrictHostKeyChecking=yes", "-oUserKnownHostsFile=" + plan["knownHosts"],
                      "-oGlobalKnownHostsFile=/dev/null", plan["host"], remote], stdin=sp.PIPE, stdout=sp.PIPE)
+
+@contextmanager
+def session(*args):
+    try:
+        with connect(*args) as job:
+            signal.alarm(60)
+            yield job
+    finally:
+        signal.alarm(0)
 
 def exchange(left, right):
     # RENAME_SWAP is one same-volume operation, even for nonempty directories.
@@ -373,8 +383,8 @@ class Move:
         private(work)
         need(sys.platform == "darwin" and os.uname().machine == "x86_64" and os.getuid(), "Intel Mac user required")
         need(not any(os.environ.get(k) for k in ("T3CODE_HOME", "T3CODE_THREAD_ID")), "use independent Terminal")
-        self.work, self.plan = work, json.loads((work / "plan.json").read_bytes())
-        p = self.plan
+        self.work = work
+        self.plan = p = json.loads((work / "plan.json").read_bytes())
         self.route = route(p)
         self.file = work / "state.json"
         self.state = json.loads(self.file.read_bytes()) if self.file.exists() else {"phase": "initial", "plan": digest(p)}
@@ -482,11 +492,14 @@ class Move:
 
     def send(self, slot, witness):
         entries = self.snapshot(slot)
+        if slot.name == "newer" and digest(entries) != self.state["stamp"]:
+            self.mark("held newer", stamp=digest(entries))
+            raise ValueError("Later work changed. Repeat back to seal it.")
         need(digest(entries) == self.state["stamp"], "source changed")
-        if self.route == "short":
-            return
-        ticket = secrets.token_hex(16)
-        self.mark("sending " + slot.name, pending=ticket)
+        phase = "sending " + slot.name
+        if self.state["phase"] != phase:
+            self.mark(phase, pending=secrets.token_hex(16))
+        ticket = self.state["pending"]
         last = time.monotonic()
         def tick():
             nonlocal last
@@ -494,9 +507,7 @@ class Move:
             if time.monotonic() - last >= 5:
                 need(self.snapshot(slot) == entries, "source changed")
                 last = time.monotonic()
-        job = connect(self.plan, ticket, "put")
-        try:
-            tick()
+        with session(self.plan, ticket, "put") as job:
             layout = sizes(entries)
             job.stdin.write(encode([layout, witness]))
             signature = transfer(layout, slot, job.stdin, tick)
@@ -512,28 +523,19 @@ class Move:
             job.stdin.close()
             need(job.wait(timeout=60) == 0, "missing completion")
             return [ticket, signature]
-        finally:
-            signal.alarm(0)
-            job.stdin.close()
-            job.stdout.close()
 
     def receive(self):
-        s = self.state
-        ticket, signature = s["receipt"]
+        s, (ticket, signature) = self.state, self.state["receipt"]
         if s["phase"] != "recovery incomplete":
             self.mark("recovery incomplete", destination=secrets.token_hex(16), approval=digest(s))
         slot = self.work / s["destination"]
         slot.mkdir(mode=0o700, exist_ok=True)
         private(slot)
-        job = connect(self.plan, ticket, "get")
-        try:
-            def tick():
-                signal.alarm(60)
-            tick()
+        with session(self.plan, ticket, "get") as job:
+            tick = lambda: signal.alarm(60)
             layout, check = json.loads(job.stdout.readline(64 << 20))
             need(check == signature, "wrong archive")
-            reserved = sum(p.stat().st_size for p in slot.rglob("*") if p.is_file())
-            space(slot, sum(n or 0 for n in layout.values()), self.plan, True, reserved)
+            space(slot, sum(n or 0 for n in layout.values()), self.plan, returning=True, resume=True)
             need(transfer(layout, job.stdout, slot, tick) == signature and job.wait(timeout=60) == 0,
                  "restore interrupted")
             before = self.snapshot(slot)
@@ -541,14 +543,6 @@ class Move:
             need(transfer(layout, slot, None, tick) == signature, "restore readback failed")
             need(inspect(slot / "data", self.plan["old"]["history"]) == s["proof"], "wrong restored history")
             return slot, digest(before)
-        except ValueError as error:
-            if "short input" not in str(error):
-                self.mark("restore rejected")
-            raise
-        finally:
-            signal.alarm(0)
-            job.stdin.close()
-            job.stdout.close()
 
     def release(self, data, app, which, expected):
         app.chmod(0o755)
@@ -586,8 +580,9 @@ class Move:
                 history = p["old"]["history"]
                 if self.route == "short":
                     need(inspect(original / "data", history) == s["proof"], "changed since pre-quit proof")
-                receipt = self.send(original, [history, s["proof"]])
-                self.mark("saved" if receipt else "prepared", receipt=receipt)
+                    self.mark("prepared", receipt=None)
+                else:
+                    self.mark("saved", receipt=self.send(original, [history, s["proof"]]))
             need(s["phase"] in ("saved", "prepared"), "already started")
         elif step == "swap":
             if phase in ("saved", "prepared"):
@@ -630,8 +625,13 @@ class Move:
                 resume = s["phase"] == "recovery incomplete" and validated == s["approval"]
                 need(resume or s["phase"] in ("sealed", "recovery incomplete", "restore rejected") and validated == digest(s),
                      "fresh recovery approval required")
-                slot, stamp = self.receive()
-                self.release(slot, original / APP, "old", stamp)
+                try:
+                    slot, stamp = self.receive()
+                    self.release(slot, original / APP, "old", stamp)
+                except ValueError as error:
+                    if s["phase"] == "recovery incomplete" and "short input" not in str(error):
+                        self.mark("restore rejected")
+                    raise
 
 
 if __name__ == "__main__":

@@ -87,7 +87,10 @@ it.layer(NodeServices.layer)("alert choices", (it) => {
         const app = yield* start(dir);
         assert.include(yield* app.get, { notifyOnFailure: true });
         assert.equal(yield* fs.readFileString(backup), old);
-        assert.equal(JSON.parse(yield* fs.readFileString(source)).notificationMode, "notifications");
+        assert.equal(
+          JSON.parse(yield* fs.readFileString(source)).notificationMode,
+          "notifications",
+        );
         yield* fs.remove(path.join(dir, ALERTS_FILE_NAME));
       }
     }),

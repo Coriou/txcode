@@ -27,7 +27,13 @@ with tempfile.TemporaryDirectory() as home:
                 target = root / (folder + suffix + kind)
                 sidecar = target / ("userdata/statev2.sqlite" + suffix)
                 sidecar.parent.mkdir(parents=True)
+                (sidecar.parent / database.name).write_bytes(b"separate")
                 getattr(sidecar, kind)(original)
+                if folder == ".t3":
+                    done = subprocess.run(["node", "--input-type=module", "-e",
+                        'import { guardHome } from "./tx/protect.mjs"; guardHome(process.argv[1])', target],
+                        env=dict(os.environ, HOME=home), capture_output=True, text=True, timeout=30)
+                    assert done.returncode == 78 and "Refusing to" in done.stderr
                 targets.append(target)
         for target in targets:
             for script, args in (

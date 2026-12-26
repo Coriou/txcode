@@ -430,8 +430,9 @@ def blockers(root):
     """)
     log = data / "log"
     log.write_text("open")
+    model = data / "speech/models/voice"
+    model.parent.mkdir(parents=True)
     for kind in ("hardlink_to", "symlink_to"):
-        model = data / "voice"
         getattr(model, kind)(work / "host")
         with patch.object(m, "quiet", real_quiet):
             def commands(args, **kw):
@@ -494,7 +495,9 @@ def transfer_faults(root):
             refused(lambda: step(work, "swap"))
             assert not list(Path(plan["vault"]).glob("*/complete"))
             if fault == "cut":
-                step(work, "backup")
+                ticket = m.Move(work).state["pending"]
+                assert step(work, "backup")["receipt"][0] == ticket
+                assert len(list(Path(plan["vault"]).iterdir())) == 1
             step(work, "back")
             accessible(work, "old", "edited" if fault == "change" else "sample")
             continue
@@ -519,7 +522,12 @@ def transfer_faults(root):
         if fault == "corrupt":
             file = Path(plan["vault"]) / s["receipt"][0] / "files/desktop/draft"
             file.write_text("broken")
-            refused(lambda: step(work, "back", approval), "restore interrupted")
+            (work.parent / "cuts").write_text("journal recovery incomplete\n")
+            job = real_run([sys.executable, "-IB", __file__, "crash", work, "back", json.dumps(approval)],
+                           capture_output=True, timeout=30)
+            assert job.returncode == -signal.SIGKILL, job.stderr
+            assert m.Move(work).state["phase"] == "restore rejected"
+            print("SIGKILL at rejected restore, requiring fresh approval")
             locked(work)
             refused(lambda: step(work, "back", approval), "fresh recovery approval")
             file.write_text("sample")

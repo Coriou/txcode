@@ -30,7 +30,7 @@ export const installAlerts = Effect.fn("desktop.tx.installAlerts")(function* () 
     writeFileStringAtomically({ filePath, contents: JSON.stringify(choices) });
 
   // The desktop holds the instance lock. The durable copy also resumes an interrupted import.
-  let current = yield* Effect.gen(function* () {
+  const load = Effect.gen(function* () {
     const stored = yield* fs.exists(filePath);
     if (!(yield* fs.exists(backup))) {
       const source = (yield* fs.exists(clientSettingsPath)) ? clientSettingsPath : filePath;
@@ -46,14 +46,13 @@ export const installAlerts = Effect.fn("desktop.tx.installAlerts")(function* () 
       ? yield* fs.readFileString(clientSettingsPath)
       : undefined;
     if (client !== original && client !== imported.settings) return null;
-    if (imported.settings && client === original)
-      yield* writeFileStringAtomically({
-        filePath: clientSettingsPath,
-        contents: imported.settings,
-      });
+    const contents = imported.settings;
+    if (contents && client === original)
+      yield* writeFileStringAtomically({ filePath: clientSettingsPath, contents });
     yield* save(imported.choices);
     return imported.choices;
   });
+  let current = yield* load;
   yield* ipc.handleSync({
     channel: GET_ALERTS_CHANNEL,
     handler: () => Effect.sync(() => current ?? backup),

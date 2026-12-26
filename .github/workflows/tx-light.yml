@@ -33,9 +33,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          fork=$(git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/tx/light | cut -f1)
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then test "$fork" = "$GITHUB_SHA"; fi
           again() { "$@" || "$@"; }
+          fork=$(again git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/tx/light | cut -f1)
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then test "$fork" = "$GITHUB_SHA"; fi
           again git ls-remote --tags "$SOURCE" '*v*-nightly.*' |
             sed -En 's@^([0-9a-f]{40})[[:space:]]refs/tags/(nightly-)?v([0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+)(\^\{\})?$@\3 \1 \4@p' |
             LC_ALL=C sort -k1,1V -k3,3 > "$RUNNER_TEMP/tags"
@@ -72,7 +72,7 @@ jobs:
           git sparse-checkout set --no-cone '/*' '!/.repos/' '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
           again() { "$@" || "$@"; }
           again git fetch -q --no-tags --filter=blob:none --depth=1 fork "$FORK"
-          git checkout -q --detach "$FORK"
+          again git checkout -q --detach "$FORK"
           base=$(sed -n 's/^UPSTREAM=//p' tx/upstream)
           [[ "$base" =~ ^[0-9a-f]{40}$ ]]
           again git fetch -q --no-tags --filter=blob:none --depth=2048 origin "$UPSTREAM"

@@ -43,15 +43,20 @@ v = "0.1.18-nightly.20261226.6805"
 a_image, b_image = [next((temp / label).glob("*.dmg")) for label in ("a", "b")]
 old_sha = "8715a6cf24bb16b0591fb441408149e5384db8fb"
 legacy = record(old_sha, "7002000a01b2969ae1356d0e2b46920ce4bfc0bc", OLD, OLD_SHA, old_sha)
-a = record("c03694e2cce3aa26ab1d35ed5e04ca67ed4360e1", "e1779824b836017ee226d5949bb04c013991918c", v,
-           "ee5e2ad91ea3952d2554b4ed399284f1d81ef9dd7243d563cb1ddf1785550600")
-b = record("1eb4b725c678b2844c999bbce4da00c483590e99", "aca414d13461bf88fbd6a4d2aa50e5246f7fb1d8", v,
-           "c020716853c677d96ef6784f96deb188e5cf2ee323d7f5bafdf918b18a2e6955")
-
-
 legacy["object"] = subprocess.check_output(["git", "cat-file", "commit", old_sha]).decode()
-for item, label in ((a, "a"), (b, "b")):
-    item["object"] = (temp / label / "trial.commit").read_bytes().decode()
+
+
+def pinned(image, checksum):
+    data = image.with_suffix(".json").read_bytes()
+    assert hashlib.sha256(data).hexdigest() == checksum
+    row = json.loads(data)
+    assert row["version"] == v
+    say("pinned record", row["commit"], row["sources"])
+    return row
+
+
+a = pinned(a_image, "b7afdb6516df40c731c87695f885f77aadda1c374cb023bc0cbc4184705140a6")
+b = pinned(b_image, "8e0bc4fafbe5462b48b4ca25c7010b928ff69b5f05d08403c645c4517b922cfe")
 
 
 def cdhash(path):
@@ -162,15 +167,27 @@ def exercise():
         live = user / m.DB
         db = sqlite3.connect(live)
         assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        # Keep a reader at the prior commit so a background checkpoint cannot erase this test condition.
+        snapshot = sqlite3.connect(live.as_uri() + "?mode=ro", uri=True)
+        snapshot.execute("BEGIN")
+        last = "SELECT event_id FROM orchestration_events ORDER BY sequence DESC LIMIT 1"
+        assert snapshot.execute(last).fetchone()[0] != "latest-in-wal"
+        db.execute("PRAGMA wal_autocheckpoint=0")
         db.execute("UPDATE orchestration_events SET event_id='latest-in-wal' WHERE sequence=(SELECT max(sequence) FROM orchestration_events)")
         db.commit()
         quit_app = m.quit_app
 
         def prove_recent(target):
-            assert db.execute("SELECT event_id FROM orchestration_events ORDER BY sequence DESC LIMIT 1").fetchone()[0] == "latest-in-wal"
-            raw = sqlite3.connect(live.as_uri() + "?immutable=1", uri=True)
-            assert raw.execute("SELECT event_id FROM orchestration_events ORDER BY sequence DESC LIMIT 1").fetchone()[0] != "latest-in-wal"
-            raw.close()
+            assert db.execute(last).fetchone()[0] == "latest-in-wal"
+            assert snapshot.execute(last).fetchone()[0] != "latest-in-wal"
+            subprocess.run([sys.executable, "-IB", "-c", """
+from pathlib import Path
+import sys
+db = Path(sys.argv[1])
+assert b'latest-in-wal' in Path(str(db) + '-wal').read_bytes()
+assert b'latest-in-wal' not in db.read_bytes()
+""", live], check=True)
+            snapshot.close()
             say("latest event only in WAL at quit")
             db.close()
             m.quit_app = quit_app

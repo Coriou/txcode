@@ -2,7 +2,12 @@ name: Tx move rehearsal
 on:
   push:
     branches: [tx/light]
-    paths: [.github/workflows/tx-rehearse.yml, tx/move.py, tx/check/rehearse.py, tx/check/move_test.py, tx/check/record.py]
+    paths:
+      - .github/workflows/tx-rehearse.yml
+      - tx/move.py
+      - tx/check/rehearse.py
+      - tx/check/move_test.py
+      - tx/check/record.py
 permissions: {}
 jobs:
   regression:
@@ -46,10 +51,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download 51873853615 -R "$GITHUB_REPOSITORY" -n fork-patch -D "$RUNNER_TEMP/a"
-          gh run download 51876362530 -R "$GITHUB_REPOSITORY" -n fork-patch -D "$RUNNER_TEMP/b"
-          gh run download 51873853615 -R "$GITHUB_REPOSITORY" -n intel-0.1.18-nightly.20261226.6805 -D "$RUNNER_TEMP/a"
-          gh run download 51876362530 -R "$GITHUB_REPOSITORY" -n intel-0.1.18-nightly.20261226.6805 -D "$RUNNER_TEMP/b"
+          gh run download 51891657009 -R "$GITHUB_REPOSITORY" -n intel-0.1.18-nightly.20261226.6805 -D "$RUNNER_TEMP/a"
+          gh run download 51894550798 -R "$GITHUB_REPOSITORY" -n intel-0.1.18-nightly.20261226.6805 -D "$RUNNER_TEMP/b"
       - name: Exercise both routes with two disposable profiles
         run: |
           clang -x c -o "$RUNNER_TEMP/io" - <<'C'
