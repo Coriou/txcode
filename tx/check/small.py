@@ -49,8 +49,7 @@ def extract():
         q("DELETE FROM main.sqlite_sequence")
         q("INSERT INTO main.sqlite_sequence SELECT * FROM src.sqlite_sequence")
         for kind,name,sql in schema:
-            if kind in ("trigger","view") and name != "orchestration_v2_message_search_insert":
-                q(sql)
+            if kind in ("trigger","view") and name != "orchestration_v2_message_search_insert": q(sql)
         assert not q("PRAGMA main.foreign_key_check").fetchall()
     shutil.copytree(source.parent / "attachments", target.parent / "attachments")
     shutil.copyfile(source.parent / "settings.json", target.parent / "settings.json")
@@ -105,8 +104,8 @@ def server(bundle,reply):
     launch = [app/"Contents/MacOS/Tx Code",app/"Contents/Resources/app.asar/apps/server/dist/bin.mjs","serve","--host","127.0.0.1","--port","4557"]
     proc = subprocess.Popen(launch,cwd=home,env=dict(os.environ,ELECTRON_RUN_AS_NODE="1"),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     try:
-        assert wait(lambda: urllib.request.urlopen("http://127.0.0.1:4557/api/auth/session",timeout=3).status==200,90), proc.poll()
-        assert json.loads((user/"server-runtime.json").read_text())["serverVersion"] == (OLD if app == old else version)
+        assert wait(lambda: (state:=json.loads((user/"server-runtime.json").read_text()))["pid"] == proc.pid and
+                    state["serverVersion"] == (OLD if app == old else version) and urllib.request.urlopen(state["origin"]+"/api/auth/session",timeout=3).status==200,90), proc.poll()
         assert (user / asset).read_bytes() == b"sample"
         yield
     finally:
@@ -118,7 +117,7 @@ def search(word):
     origin = json.loads((user/"server-runtime.json").read_text())["origin"]
     payload = dict(token=token,calls=[dict(tag="orchestration.searchThreads",payload=dict(query=word))])
     answer, = json.loads(run("node",here/"rpc.mjs",origin,input=json.dumps(payload)).stdout)
-    assert any(hit["threadId"] == thread for hit in answer["value"]["matches"])
+    assert any(hit["threadId"] == thread for hit in answer["value"]["matches"]), answer.get("_tag")
 fixture()
 must("git","init","-q","/tmp/t3-launch-check-workspace")
 with server(old,"first reply"):
@@ -127,6 +126,7 @@ with server(old,"first reply"):
     assert "first reply" in ask("thread","show",thread,"--json"), first[-500:]
     search("apricot")
     before = threads()
+(work/"script.requests").unlink(missing_ok=True)
 original = files(base)
 extract()
 assert original == files(base)
