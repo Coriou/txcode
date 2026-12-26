@@ -5,184 +5,28 @@ on:
     branches: [tx/light]
 
 permissions: {}
-concurrency: tx-nightly-trial
-
 env:
-  SOURCE: https://github.com/pingdotgg/t3code.git
   VITEST_MAX_WORKERS: "2"
 
 jobs:
-  prepare:
-    permissions:
-      actions: read
+  controls:
     if: github.repository == 'Coriou/txcode'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    outputs:
-      version: ${{ steps.pick.outputs.version }}
-      upstream: ${{ steps.pick.outputs.upstream }}
-      fork: ${{ steps.pick.outputs.fork }}
-      marker: ${{ steps.pick.outputs.marker }}
-      skip: ${{ steps.pick.outputs.skip }}
-      tree: ${{ steps.merge.outputs.tree }}
-      commit: ${{ steps.merge.outputs.commit }}
     steps:
-      - name: Find the newest nightly and check for a previous trial
-        id: pick
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
+      - name: Fetch the uncorrected fork and the new probes
         run: |
-          fork=$(git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/tx/light | cut -f1)
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then test "$fork" = "$GITHUB_SHA"; fi
-          git ls-remote --tags "$SOURCE" '*v*-nightly.*' |
-            sed -En 's@^([0-9a-f]{40})[[:space:]]refs/tags/(nightly-)?v([0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+)(\^\{\})?$@\3 \1 \4@p' |
-            LC_ALL=C sort -k1,1V -k3,3 > "$RUNNER_TEMP/tags"
-          read -r version upstream < <(tail -1 "$RUNNER_TEMP/tags" | awk '{print $1, $2}')
-          [[ "$fork" =~ ^[0-9a-f]{40}$ && "$upstream" =~ ^[0-9a-f]{40}$ ]]
-          marker=trial-v2-$version-$upstream-$fork
-          printf 'version=%s\nupstream=%s\nfork=%s\n' "$version" "$upstream" "$fork" >> "$GITHUB_OUTPUT"
-          # Anonymous requests can hit a shared runner's API limit before the trial starts.
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$marker" > "$RUNNER_TEMP/prior"
-          prior=$(jq -r '[.artifacts[] | select(.expired == false and
-            .workflow_run.head_repository_id == .workflow_run.repository_id and
-            (.workflow_run.head_branch == "main" or .workflow_run.head_branch == "tx/light"))][0].workflow_run.id // empty' "$RUNNER_TEMP/prior")
-          if [[ -n "$prior" && "$GITHUB_RUN_ATTEMPT" == 1 ]]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "$version [already tried]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$prior)." >> "$GITHUB_STEP_SUMMARY"
-          else
-            # A discovery failure must never mark an untried pair as tried.
-            echo "marker=$marker" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Merge in a disposable tree and check shared files
-        id: merge
-        if: steps.pick.outputs.skip != 'true'
-        shell: bash
-        env:
-          FORK: ${{ steps.pick.outputs.fork }}
-          VERSION: ${{ steps.pick.outputs.version }}
-          UPSTREAM: ${{ steps.pick.outputs.upstream }}
-        run: |
-          git config --global http.lowSpeedLimit 1000
-          git config --global http.lowSpeedTime 30
           git init -q
-          git remote add fork "https://github.com/$GITHUB_REPOSITORY.git"
-          git remote add origin "$SOURCE"
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
           git sparse-checkout set --no-cone '/*' '!/.repos/' '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
-          git fetch -q --no-tags --filter=blob:none --depth=1 fork "$FORK"
-          git checkout -q --detach "$FORK"
-          base=$(sed -n 's/^UPSTREAM=//p' tx/upstream)
-          [[ "$base" =~ ^[0-9a-f]{40}$ ]]
-          git fetch -q --no-tags --filter=blob:none --depth=2048 origin "$UPSTREAM"
-          git merge-base --is-ancestor "$base" "$UPSTREAM" || {
-            echo "Cannot confirm tx/upstream ($base) in the nightly history." >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          }
-          # The shallow fork has no parents. Its recorded upstream is the common base.
-          if ! git merge-tree --write-tree --merge-base="$base" --name-only --no-messages "$FORK" "$UPSTREAM" > "$RUNNER_TEMP/merge"; then
-            echo "### Merge blocked on $VERSION" >> "$GITHUB_STEP_SUMMARY"
-            tail -n +2 "$RUNNER_TEMP/merge" | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
-          git read-tree --reset -u "$(head -1 "$RUNNER_TEMP/merge")"
-          printf 'VERSION=%s\nUPSTREAM=%s\n' "$VERSION" "$UPSTREAM" > tx/upstream
-          git add tx/upstream
-          # Embed the same trial commit in the app that the package checker sees.
-          tree=$(git write-tree)
-          commit=$(git -c user.name=trial -c user.email=trial@example.invalid commit-tree "$tree" -p "$UPSTREAM" -m "Trial $FORK on $VERSION")
-          git cat-file commit "$commit" > "$RUNNER_TEMP/trial.commit"
-          printf 'tree=%s\ncommit=%s\n' "$tree" "$commit" >> "$GITHUB_OUTPUT"
-          git diff --binary --cached "$UPSTREAM" > "$RUNNER_TEMP/fork.patch"
-          git diff --cached --no-renames --name-only --diff-filter=MDT "$UPSTREAM" > "$RUNNER_TEMP/shared"
-          if ! diff -u tx/check/shared "$RUNNER_TEMP/shared" > "$RUNNER_TEMP/unexpected"; then
-            echo "### Shared files changed on $VERSION" >> "$GITHUB_STEP_SUMMARY"
-            sed 's/^/    /' "$RUNNER_TEMP/unexpected" >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
-      - if: steps.pick.outputs.skip != 'true'
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
-        with:
-          node-version-file: package.json
-          cache: false
-          run-install: false
-      - name: Install the compiler used by the rename checks
-        if: steps.pick.outputs.skip != 'true'
-        run: vp install --frozen-lockfile --filter=@t3tools/scripts...
-      - name: Check every rename before starting the Mac jobs
-        if: steps.pick.outputs.skip != 'true'
-        env:
-          VERSION: ${{ steps.pick.outputs.version }}
-        run: |
-          if ! node tx/rename.mjs . > "$RUNNER_TEMP/names" 2>&1; then
-            echo "### Rename blocked on $VERSION" >> "$GITHUB_STEP_SUMMARY"
-            # Keep long SVG paths in the log. Preserve the file, counts and purpose here.
-            awk '{if (length > 240) $0 = substr($0, 1, 120) " … " substr($0, length-95); print "    " $0}' "$RUNNER_TEMP/names" >> "$GITHUB_STEP_SUMMARY"
-            cat "$RUNNER_TEMP/names"
-            exit 1
-          fi
-          cat "$RUNNER_TEMP/names"
-      - if: steps.pick.outputs.skip != 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: fork-patch
-          path: |
-            ${{ runner.temp }}/fork.patch
-            ${{ runner.temp }}/trial.commit
-          retention-days: 1
-          overwrite: true
-          if-no-files-found: error
-
-  tests:
-    needs: prepare
-    if: needs.prepare.outputs.skip != 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        job: [check, ours, server-1, server-2, server-3, server-4, server-5, web-1, browser-1, browser-2, packages-1, packages-2, packages-3, node-1]
-    env:
-      JOB: ${{ matrix.job }}
-    steps:
-      - &patch
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: fork-patch
-          path: ${{ runner.temp }}
-      - &source
-        name: Recreate the exact merged tree before renaming
-        timeout-minutes: 10
-        env:
-          UPSTREAM: ${{ needs.prepare.outputs.upstream }}
-          TREE: ${{ needs.prepare.outputs.tree }}
-          COMMIT: ${{ needs.prepare.outputs.commit }}
-        run: |
-          git config --global http.lowSpeedLimit 1000
-          git config --global http.lowSpeedTime 30
-          again() { "$@" || "$@" || "$@"; }
-          git init -q
-          git remote add origin "$SOURCE"
-          git sparse-checkout set --no-cone '/*' '!/.repos/' '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
-          again git fetch -q --no-tags --filter=blob:none --depth=1 origin "$UPSTREAM"
-          again git checkout -q --detach "$UPSTREAM"
-          git apply --index "$RUNNER_TEMP/fork.patch"
-          test "$(git write-tree)" = "$TREE"
-          test "$(git hash-object -t commit -w "$RUNNER_TEMP/trial.commit")" = "$COMMIT"
-          git reset --soft "$COMMIT"
-      - name: Install system libraries
-        if: startsWith(matrix.job, 'packages')
-        run: |
-          sudo apt-get -o Acquire::Retries=3 update -qq
-          sudo apt-get install -y -qq libsecret-1-dev pkg-config xvfb sqlite3 gawk
+          git fetch -q --no-tags --filter=blob:none --depth=1 origin "$GITHUB_SHA" 0ce85589c3cab90abb8ba2e7fabcc9325449a9ea
+          git checkout -q --detach 0ce85589c3cab90abb8ba2e7fabcc9325449a9ea
+          git restore --source="$GITHUB_SHA" tx/check/alerts.browser.txt tx/rename.test.mjs apps/web/src/tx/alerts.test.ts apps/desktop/src/tx/alerts.test.ts
       - uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --frozen-lockfile
-          save-pnpm-store: ${{ matrix.job == 'check' }}
-      - name: Install Electron
-        if: matrix.job == 'check' || startsWith(matrix.job, 'packages')
-        run: vp run --filter @t3tools/desktop ensure:electron
+          save-pnpm-store: false
       - name: Install Chromium
-        if: startsWith(matrix.job, 'server') || startsWith(matrix.job, 'browser') || matrix.job == 'ours'
         run: |
           node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
           browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
@@ -190,164 +34,18 @@ jobs:
           printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile tx-headless-shell %s flags=(unconfined) {\n  userns,\n}\n' "$browser" | sudo tee /etc/apparmor.d/tx-headless-shell
           sudo apparmor_parser -r /etc/apparmor.d/tx-headless-shell
           echo "T3CODE_TEST_HEADLESS_SHELL=$browser" >> "$GITHUB_ENV"
-      - name: Check types, style, unused code and translations
-        if: matrix.job == 'check'
+      - name: Check the old guards block display drift
         run: |
-          status=0
-          vp run check || status=1
-          # A formatting fault stops the line above before the lint and the types.
-          pnpm exec effect-tsgo vp check --no-fmt || status=1
-          vp run knip:check || status=1
-          vp run i18n:check || status=1
-          vp fmt $(git ls-files '*/src/tx/*' 'tx/*.mjs' 'tx/check/*.mjs' 'apps/server/src/usage/UsageFeed*' .github/workflows/tx-light.yml) || true
-          git --no-pager diff
-          exit $status
-      - name: Our tests, once renamed
-        if: matrix.job == 'ours'
+          if node --test --test-name-pattern='warns on a display edit' tx/rename.test.mjs > "$RUNNER_TEMP/names" 2>&1; then exit 1; fi
+          grep -F 'warns on a display edit' "$RUNNER_TEMP/names"
+          grep -F 'DesktopSignInStep' "$RUNNER_TEMP/names"
+      - name: Count only the intended test failures
+        if: success() || failure()
         run: |
-          node --test tx/rename.test.mjs
           node tx/rename.mjs .
-          git diff --stat
-          sed -i '/const marker = updateMarkerContents.get(path);/i\      if (path.endsWith("/app-update.yml")) return Effect.succeed("provider: github");' apps/desktop/src/updates/updatesTestHarness.ts
-          grep -F 'return Effect.succeed("provider: github");' apps/desktop/src/updates/updatesTestHarness.ts
-          cp tx/check/updates.txt apps/desktop/src/tx/updates.test.ts
-          cp tx/check/downloads.txt apps/server/src/policy/downloads.test.ts
           badge=apps/web/src/components/ThreadNotificationCoordinator.badge.browser.test.ts
           cat tx/check/alerts.browser.txt >> "$badge"
-          vp test run $(git ls-files '*/src/tx/*.test.ts' apps/server/src/usage/UsageFeed.test.ts) apps/desktop/src/tx/updates.test.ts apps/server/src/policy/downloads.test.ts "$badge"
-          python3 tx/check/arguments.py
-          vp test run apps/web/src/components/settings/AddProviderInstanceDialog.environment.browser.test.tsx -t "creates a local command"
-          python3 tx/check/homes.py
-      - name: Drag a pin, restart and inspect both wordmarks
-        if: matrix.job == 'ours'
-        run: |
-          vp run --filter t3 build
-          node tx/check/drag.mjs
-      - if: always() && matrix.job == 'ours'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: screens
-          path: ${{ runner.temp }}/frames/*.png
-          retention-days: 1
-          overwrite: true
-          if-no-files-found: error
-      - name: Upstream's tests, before the renaming
-        if: matrix.job != 'check' && matrix.job != 'ours'
-        run: python3 tx/check/tests.py "$JOB"
-
-  updater:
-    needs: prepare
-    if: needs.prepare.outputs.skip != 'true'
-    runs-on: macos-26-intel
-    timeout-minutes: 45
-    steps:
-      - *patch
-      - *source
-      - &tools
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
-        with:
-          node-version-file: package.json
-          cache: false
-          run-install: false
-      - run: vp install --frozen-lockfile
-      - run: TMPDIR="$(cd "$TMPDIR" && pwd -P)" vp test run scripts/fork
-
-  build:
-    needs: prepare
-    if: needs.prepare.outputs.skip != 'true'
-    runs-on: macos-26-intel
-    timeout-minutes: 90
-    env:
-      VERSION: ${{ needs.prepare.outputs.version }}
-    outputs:
-      url: ${{ steps.dmg.outputs.artifact-url }}
-    steps:
-      - *patch
-      - *source
-      - *tools
-      - run: vp install --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
-      - run: node tx/rename.mjs .
-      - name: Build the unsigned Intel package without an update address
-        run: |
-          export TMPDIR="$(cd "$TMPDIR" && pwd -P)" T3CODE_DESKTOP_SIGNED=false T3CODE_DESKTOP_UPDATE_REPOSITORY=
-          unset GITHUB_REPOSITORY
-          vp run dist:desktop:dmg:x64 --build-version "$VERSION" --output-dir "$RUNNER_TEMP/out"
-          cd "$RUNNER_TEMP/out"
-          shasum -a 256 "Tx-Code-$VERSION-x64.dmg" | tee SHA256SUMS
-      - id: dmg
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: intel-${{ env.VERSION }}
-          path: |
-            ${{ runner.temp }}/out/*.dmg
-            ${{ runner.temp }}/out/SHA256SUMS
-          retention-days: 1
-          compression-level: 0
-          overwrite: true
-          if-no-files-found: error
-
-  package:
-    needs: [prepare, build]
-    if: needs.prepare.outputs.skip != 'true'
-    runs-on: macos-26-intel
-    timeout-minutes: 30
-    env:
-      VERSION: ${{ needs.prepare.outputs.version }}
-    steps:
-      - *patch
-      - *source
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: intel-${{ env.VERSION }}
-          path: ${{ runner.temp }}/out
-      - name: Open a 5954 profile and check the package
-        shell: bash
-        run: |
-          (cd "$RUNNER_TEMP/out" && shasum -a 256 -c SHA256SUMS)
-          python3 -u tx/check/package.py "$RUNNER_TEMP/out/Tx-Code-$VERSION-x64.dmg" "$VERSION" right | tee "$RUNNER_TEMP/package.log"
-      - name: Exercise Oh My Pi in the package with a local model fixture
-        shell: bash
-        run: python3 -u tx/check/omp.py "$RUNNER_TEMP/check/new/Tx Code.app" | tee -a "$RUNNER_TEMP/package.log"
-      - name: Sign the staged copy with a throwaway key and reject wrong identities
-        run: python3 tx/check/sign.py "$RUNNER_TEMP/check/new/Tx Code.app"
-      - name: List failed package checks
-        if: failure()
-        run: |
-          if [[ -f "$RUNNER_TEMP/package.log" ]]; then
-            awk '/ FAIL |^WRONG / {split($0, part, " [|] "); print "    " part[1]}' "$RUNNER_TEMP/package.log" >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-  result:
-    needs: [prepare, tests, updater, build, package]
-    if: always() && github.repository == 'Coriou/txcode' && needs.prepare.outputs.skip != 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Summarize the trial
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-          FORK: ${{ needs.prepare.outputs.fork }}
-          UPSTREAM: ${{ needs.prepare.outputs.upstream }}
-          TREE: ${{ needs.prepare.outputs.tree }}
-          COMMIT: ${{ needs.prepare.outputs.commit }}
-          URL: ${{ needs.build.outputs.url }}
-          RESULTS: ${{ toJSON(needs) }}
-        run: |
-          failed=$(jq -r 'to_entries | map(select(.value.result != "success") | .key) | join(", ")' <<< "$RESULTS")
-          if [[ -n "$failed" || -z "$URL" ]]; then
-            echo "### Blocked · ${VERSION:-discovery} · failed or skipped: $failed"
-          else
-            echo "### Clean · $VERSION · [Intel DMG and checksum, unsigned, 1 day]($URL)"
-          fi > "$RUNNER_TEMP/result.txt"
-          echo "Fork $FORK · upstream $UPSTREAM · tree $TREE · package commit $COMMIT" >> "$RUNNER_TEMP/result.txt"
-          cat "$RUNNER_TEMP/result.txt" >> "$GITHUB_STEP_SUMMARY"
-          [[ -z "$failed" && -n "$URL" ]]
-      - name: Remember this pair, including blocked trials
-        if: always() && !cancelled() && needs.prepare.outputs.marker != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: ${{ needs.prepare.outputs.marker }}
-          path: ${{ runner.temp }}/result.txt
-          retention-days: 90
-          overwrite: true
-          if-no-files-found: error
+          if vp test run apps/{web,desktop}/src/tx/alerts.test.ts "$badge" --reporter=json --outputFile="$RUNNER_TEMP/probes"; then exit 1; fi
+          jq -r '.testResults[].assertionResults[] | select(.status=="failed") | .title' "$RUNNER_TEMP/probes" | tee "$RUNNER_TEMP/failed"
+          for test in "switch approvals" "sends just" "preserves both originals" "replaced request" "failed notification" "browser silently drops" "current preferences"; do grep -F "$test" "$RUNNER_TEMP/failed"; done
+          test "$(wc -l < "$RUNNER_TEMP/failed")" -eq 7
