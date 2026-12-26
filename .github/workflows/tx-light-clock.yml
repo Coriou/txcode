@@ -1,7 +1,5 @@
 name: Daily Tx trial
 on:
-  push:
-    branches: [tx/light-daily]
   schedule:
     - cron: "37 4 * * *"
   workflow_dispatch:
