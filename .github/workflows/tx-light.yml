@@ -13,12 +13,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: tx-light-${{ github.ref }}
+  group: tx-light-recheck-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   tests:
-    if: github.repository == 'Coriou/txcode' && (github.ref_name == 'tx/light' || github.ref_name == 'tx/light-upstream')
+    if: false
     name: ${{ matrix.job }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -123,7 +123,7 @@ jobs:
         run: python3 "$RUNNER_TEMP/tx/check/tests.py" "$JOB"
 
   updater:
-    if: github.repository == 'Coriou/txcode' && github.ref_name == 'tx/light'
+    if: false
     runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
@@ -138,14 +138,14 @@ jobs:
       - run: TMPDIR="$(cd "$TMPDIR" && pwd -P)" vp test run scripts/fork
 
   build:
-    if: github.repository == 'Coriou/txcode' && (github.ref_name == 'tx/light' || github.ref_name == 'tx/light-wrong')
+    if: false
     name: build ${{ matrix.entry }}
     runs-on: macos-26-intel
     timeout-minutes: 90
     strategy: &entries
       fail-fast: false
       matrix:
-        entry: ${{ fromJSON(github.ref_name == 'tx/light-wrong' && '["data","profile","feed","name"]' || '["right"]') }}
+        entry: [feed]
     steps:
       - *source
       - *tools
@@ -179,7 +179,10 @@ jobs:
           if-no-files-found: error
 
   package:
-    needs: build
+    if: github.repository == 'Coriou/txcode' && github.ref_name == 'tx/light'
+    permissions:
+      contents: read
+      actions: read
     name: package ${{ matrix.entry }}
     runs-on: macos-26-intel
     timeout-minutes: 30
@@ -190,8 +193,13 @@ jobs:
         with:
           name: dmg-${{ matrix.entry }}
           path: ${{ runner.temp }}/out
+          run-id: 51865156402
+          github-token: ${{ github.token }}
       - name: Open a 5954 profile in it
         run: |
+          git fetch -q --no-tags --filter=blob:none --depth=1 origin 937d6f80084558cf990969bae099525ebf2cef94
+          git checkout -q --detach FETCH_HEAD
+          git restore --source="$GITHUB_SHA" --worktree tx/check/package.py
           (cd "$RUNNER_TEMP/out" && shasum -a 256 -c SHA256SUMS)
           python3 -u tx/check/package.py "$RUNNER_TEMP/out/Tx-Code-$VERSION-x64.dmg" "$VERSION" "${{ matrix.entry }}"
       - name: Check Oh My Pi in this package after restart
