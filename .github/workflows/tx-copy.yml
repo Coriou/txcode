@@ -44,7 +44,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: tx
-      - run: python3 -IOB tx/check/offline.py
+      - run: python3 -IOB tx/check/boundary.py
   history:
     needs: schema
     runs-on: ubuntu-24.04
@@ -64,6 +64,12 @@ jobs:
           run-install: false
       - run: vp install --frozen-lockfile --filter=t3... --filter=@t3tools/scripts...
       - run: node tx/rename.mjs .
+      - name: Exercise startup and restart on disposable homes
+        env:
+          EMPTY: ${{ needs.schema.outputs.empty }}
+        run: |
+          echo "$EMPTY" | base64 -d | gzip -d > "$RUNNER_TEMP/empty.sqlite"
+          python3 -IuB tx/check/sleep.py
       - name: Copy an invented history and migrate
         env:
           EMPTY: ${{ needs.schema.outputs.empty }}

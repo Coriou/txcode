@@ -1,0 +1,230 @@
+"""Real server, disposable homes. Never print server output or connection details."""
+from contextlib import closing
+from datetime import datetime, timezone, timedelta
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import sqlite3
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).parent))
+from boundary import check, digest, refuse, tool
+
+check(os.environ["RUNNER_ENVIRONMENT"] == "github-hosted")
+check(os.environ["GITHUB_REF"] == "refs/heads/tx/copy-tool")
+root = Path(os.environ["RUNNER_TEMP"]).resolve()
+repo = Path(os.environ["GITHUB_WORKSPACE"])
+server = repo / "apps/server"
+project = root / "example"
+tree = project / "work"
+tree.mkdir(parents=True)
+src, dst, control = [root / n for n in ("original", "exported", "control")]
+P, DB = tool.P, tool.DB
+now = datetime.now(timezone.utc)
+iso = lambda dt: dt.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+stamp, old, future = [iso(now + delta) for delta in (timedelta(), timedelta(days=-20), timedelta(seconds=12))]
+model = dict(instanceId="codex", model="gpt-5.4")
+provider = dict(driver="codex", providerInstanceId="codex")
+meta = dict(createdBy="user", creationSource="web", createdAt=old, updatedAt=stamp)
+caps = json.loads(subprocess.check_output(["node", "--input-type=module", "-e",
+    'import {CodexProviderCapabilities as c} from "./src/orchestration-v2/Adapters/CodexAdapterSupport.ts"; console.log(JSON.stringify(c))'], cwd=server))
+
+
+def seed():
+    state = src / "userdata"
+    assets = state / "attachments"
+    assets.mkdir(parents=True)
+    (assets / "sample.txt").write_bytes(b"fixture")
+    (assets / "retired.txt").write_bytes(b"excluded")
+    (state / "server-owner.sqlite").touch()
+    (state / "environment-id").write_text("01234567-1234-4321-8123-123456789abc")
+    shutil.copyfile(root / "empty.sqlite", state / DB)
+    with closing(sqlite3.connect(state / DB)) as db, db:
+        q = db.execute
+
+        def add(table, **fields):
+            q(f"INSERT INTO {table}({','.join(fields)}) VALUES({','.join('?'*len(fields))})",
+              [json.dumps(x) if isinstance(x, (dict,list)) else x for x in fields.values()])
+
+        script = dict(id="mark", name="mark", icon="play", command=f"touch {root}/settled",
+                      runOnWorktreeCreate=False, runOnSettle=True)
+        add("projection_projects", project_id="p", title="Example", workspace_root=str(project),
+            scripts_json=[script], auto_pull=1, created_at=old, updated_at=stamp)
+        for tid in ("main", "child", "recover", "queue"):
+            child = tid == "child"
+            parent = "main" if child else None
+            settled = tid in ("main", "child")
+            payload = dict(**meta, id=tid, projectId="p", title=tid, modelSelection=model,
+                runtimeMode="full-access", interactionMode="default", providerInstanceId="codex",
+                branch=None, worktreePath=str(tree) if tid=="main" else None,
+                activeProviderThreadId="native" if tid=="recover" else None,
+                lineage=dict(parentThreadId=parent, rootThreadId=parent or tid,
+                             relationshipToParent="subagent" if child else None),
+                forkedFrom=None, archivedAt=None, deletedAt=None, settledAt=old if settled else None,
+                settledOverride="settled" if settled else None)
+            add(P+"threads", thread_id=tid, project_id="p", title=tid, default_provider="codex",
+                runtime_mode="full-access", interaction_mode="default", provider_instance_id="codex",
+                created_at=old, updated_at=stamp, payload_json=payload,
+                active_provider_thread_id=payload["activeProviderThreadId"])
+            run = "run-"+tid if not settled else None
+            asset = "retired" if child else "sample"
+            msg = dict(**meta, threadId=tid, id="msg-"+tid, runId=run, nodeId=None, role="user",
+                       text="hello "+tid, streaming=False, attachments=[dict(type="file",id=asset,
+                       name=asset+".txt",mimeType="text/plain",sizeBytes=7)] if settled else [])
+            add(P+"messages", message_id=msg["id"], thread_id=tid, run_id=run, role="user",
+                streaming=0, created_at=old, updated_at=stamp, payload_json=msg)
+            if run:
+                live = tid == "recover"
+                record = dict(id=run, threadId=tid, ordinal=1, providerInstanceId="codex",
+                    modelSelection=model, providerThreadId="native" if live else None,
+                    userMessageId=msg["id"], rootNodeId=None, activeAttemptId=None,
+                    status="running" if live else "queued", requestedAt=stamp,
+                    startedAt=stamp if live else None, completedAt=None, checkpointId=None,
+                    contextHandoffId=None, queuePosition=None if live else 1)
+                add(P+"runs", run_id=run, thread_id=tid, ordinal=1, provider="codex",
+                    provider_instance_id="codex", provider_thread_id=record["providerThreadId"],
+                    status=record["status"], requested_at=stamp, payload_json=record)
+        add("pending_settle_scripts", thread_id="main", settled_at=old)
+        session = dict(**provider, id="session", status="ready", cwd=str(project), model=model["model"],
+                       capabilities=caps, createdAt=stamp, updatedAt=stamp, lastError=None)
+        for tid in ("recover", "child"):
+            add(P+"provider_sessions", provider_session_id=tid+"-session", thread_id=tid, status="ready",
+                provider="codex", driver="codex", provider_instance_id="codex", updated_at=stamp,
+                payload_json=dict(session, id=tid+"-session"))
+        add(P+"provider_session_bindings", provider_session_id="recover-session",thread_id="recover")
+        add(P+"provider_threads", provider_thread_id="native",thread_id="recover",status="active",
+            provider="codex",driver="codex",provider_instance_id="codex",updated_at=stamp,
+            provider_session_id="recover-session",payload_json=dict(**provider,id="native",
+            appThreadId="recover",ownerNodeId=None,providerSessionId="recover-session",
+            nativeThreadRef=dict(driver="codex",nativeId="sample",strength="strong"),
+            nativeConversationHeadRef=None,status="active",firstRunOrdinal=1,lastRunOrdinal=1,
+            handoffIds=[],forkedFrom=None,createdAt=stamp,updatedAt=stamp))
+        add(P+"provider_turns", provider_turn_id="turn",thread_id="recover",provider_thread_id="native",
+            node_id="node",ordinal=1,status="running",started_at=stamp,payload_json=dict(id="turn",
+            providerThreadId="native",nodeId="node",runAttemptId=None,nativeTurnRef=None,ordinal=1,
+            status="running",startedAt=stamp,completedAt=None))
+        add(P+"subagents", subagent_id="task", thread_id="main", parent_node_id="node",
+            provider="codex",driver="codex",provider_instance_id="codex",child_thread_id="child",
+            origin="app_owned",status="completed",updated_at=stamp,payload_json=dict(childThreadId="child"))
+        for name, due in (("past", old), ("future", future), ("hook", None)):
+            schedule = dict(type="once", runAt=due) if due else dict(type="webhook",signature=None)
+            add("scheduled_tasks", task_id=name, title=name, prompt="test "+name, enabled=1,
+                schedule_json=schedule, project_id="p", workspace_strategy_json=dict(type="root"),
+                model_selection_json=model, runtime_mode="full-access", interaction_mode="default",
+                created_by="user", creation_source="server",created_at=old, updated_at=stamp,
+                last_run_status="never", run_count=0, thread_mode="new_thread",next_run_at=due,
+                webhook_token="fixture-token" if not due else None, webhook_secret="fixture-secret" if not due else None)
+        add("peer_environment_links",environment_id="peer",secret_name="fixture-name",label="peer",
+            urls_json=["http://127.0.0.1:1"],access="read",linked_at=stamp,expires_at=iso(now+timedelta(days=1)))
+        add("orchestration_v2_effect_outbox",effect_id="cleanup",command_id="cmd",thread_id="main",
+            effect_type="terminal.cleanup",payload_json=dict(type="terminal.cleanup"),status="pending",
+            attempt_count=0,available_at=old,created_at=old,updated_at=old)
+
+
+def marks(home):
+    with closing(sqlite3.connect(home / "userdata" / DB)) as db:
+        q = db.execute
+        check(q("SELECT max(migration_id) FROM effect_sql_migrations").fetchone()==(185,))
+        seen = set()
+        if (root/"settled").exists():
+            seen.add("settle")
+        if (root/"git-used").exists():
+            seen.add("git")
+        if (root/"provider").exists():
+            seen.add("provider")
+        for task, count in q("SELECT task_id,run_count FROM scheduled_tasks"):
+            if count:
+                seen.add(task)
+        if q("SELECT 1 FROM orchestration_v2_effect_outbox WHERE effect_id='cleanup' AND status!='pending'").fetchone():
+            seen.add("outbox")
+        if q("SELECT 1 FROM orchestration_v2_effect_outbox WHERE effect_id LIKE 'effect:restart-continuation:%'").fetchone():
+            seen.add("restart")
+        if q(f"SELECT 1 FROM {P}runs WHERE thread_id='queue' AND status NOT IN ('cancelled','queued')").fetchone():
+            seen.add("queue")
+        if q(f"SELECT 1 FROM {P}runs WHERE run_id NOT IN ('run-queue','run-recover')").fetchone():
+            seen.add("new-run")
+        if home == dst:
+            check(not q("SELECT 1 FROM orchestration_v2_effect_outbox").fetchone())
+            check(q(f"SELECT count(*) FROM {P}messages").fetchone()==(3,))
+            check(q("SELECT count(*) FROM scheduled_tasks WHERE enabled=0").fetchone()==(2,))
+        return seen
+
+
+def launch(home):
+    env = dict(HOME=str(root/"sandbox"), PATH=f"{root}/bin:"+os.environ["PATH"],
+               SHELL="/bin/bash", TERM="xterm", T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD="false",
+               T3CODE_NO_BROWSER="true", CI="true", LANG="C.UTF-8")
+    process = subprocess.Popen(["node", server/"src/bin.ts", "serve","--base-dir", home,
+                                "--port","41923","--host","127.0.0.1","--no-browser"],
+        cwd=root/"sandbox", env=env, start_new_session=True, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT)
+    try:
+        for i in range(90):
+            if process.poll() is not None:
+                break
+            if (home/"userdata/server-runtime.json").exists():
+                time.sleep(22)
+                if process.poll() is None:
+                    return
+                break
+            time.sleep(1)
+        raise RuntimeError("server did not stay ready")
+    finally:
+        if process.poll() is None:
+            process.terminate()
+        try:
+            log = process.communicate(timeout=20)[0]
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            raise
+        for label in (b"ERR_MODULE_NOT_FOUND",b"Error",b"no such",b"Invalid",b"Failed",
+                      b"undecodable",b"SQLITE",b"Unknown",b"Cannot",b"Usage:"):
+            if label in log:
+                print("diagnostic",label,log.count(label))
+
+
+def run():
+    seed()
+    (root/"sandbox").mkdir()
+    (root/"bin").mkdir()
+    for exe, body in (("git",f'case "$PWD $*" in *{project}*) touch {root}/git-used;; esac\nexec /usr/bin/git "$@"'),
+                      ("codex",f'case "$*" in *app-server*|*exec*) touch {root}/provider;; esac\nexit 1')):
+        wrapper = root/"bin"/exe
+        wrapper.write_text("#!/bin/sh\n"+body+"\n")
+        wrapper.chmod(0o700)
+    shutil.copytree(src,control)
+    with closing(sqlite3.connect(control/"userdata"/DB)) as db, db:
+        db.execute(f"DELETE FROM {P}subagents")
+        db.execute(f"DELETE FROM {P}provider_sessions WHERE thread_id='child'")
+    launch(control)
+    observed = marks(control)
+    print("control", sorted(observed))
+    for file in ("settled","provider","git-used"):
+        (root/file).unlink(missing_ok=True)
+    before = digest(src)
+    tool.export(src,dst,tool.build)
+    check(before==digest(src))
+    inventory = json.loads((dst/"inventory.json").read_text())
+    check(inventory["removed child links"]==[["main","child"]])
+    check(inventory["paused"]["count"]==2 and inventory["omitted webhook"]["count"]==1)
+    check((dst/"inventory.json").stat().st_mode & 0o777 == 0o600)
+    check([f.name for f in (dst/"userdata/attachments").iterdir()]==["sample.txt"])
+    check(b"fixture-secret" not in (dst/"userdata"/DB).read_bytes())
+    with closing(sqlite3.connect(dst/"userdata"/DB)) as db:
+        for name in (P+"subagents",P+"provider_sessions","peer_environment_links","pending_settle_scripts"):
+            check(not db.execute(f"SELECT 1 FROM {name}").fetchone())
+        check(not db.execute("SELECT 1 FROM projection_projects WHERE auto_pull OR scripts_json!='[]'").fetchone())
+    for i in range(2):
+        launch(dst)
+        effects = marks(dst)
+        print("copy",i,sorted(effects))
+        check(not effects and before==digest(src))
+    check({"settle","past","future","outbox","restart","queue"} <= observed)
+
+
+run()
