@@ -11,7 +11,8 @@ kept = {f"synthetic-conversation-{n:08}" for n in range(10000)
 prefix = "orchestration_v2_projection_"
 for table,key in [(prefix+n,"thread_id") for n in ("threads","messages","turn_items","nodes")]+[
         ("orchestration_events","stream_id"),("orchestration_v2_turn_item_positions","thread_id")]:
-    query = f"SELECT {key}, * FROM {table} ORDER BY rowid"
+    fields = ",".join(r[1] for r in left.execute(f"PRAGMA table_info({table})"))
+    query = f"SELECT {key}, {fields} FROM {table} ORDER BY rowid"
     expected = (row for row in left.execute(query) if row[0] in kept)
     count = 0
     for a,b in zip_longest(expected,right.execute(query)):
@@ -22,7 +23,7 @@ for table,key in [(prefix+n,"thread_id") for n in ("threads","messages","turn_it
 assert {row[0] for row in right.execute(f"SELECT thread_id FROM {prefix}threads")}==kept
 tasks = list(left.execute("SELECT * FROM scheduled_tasks ORDER BY task_id"))
 assert len(tasks)==50 and any(t[3] for t in tasks)
-assert [(*t[:3],0,*t[4:]) for t in tasks]==list(right.execute("SELECT * FROM scheduled_tasks ORDER BY task_id"))
+assert [(*t[:3],0,*t[4:]) for t in tasks]==[row[:len(tasks[0])] for row in right.execute("SELECT * FROM scheduled_tasks ORDER BY task_id")]
 assert (source.parent/"attachments/sample.txt").read_bytes()==(target.parent/"attachments/sample.txt").read_bytes()==b"fixture"
 search = "SELECT count(*) FROM orchestration_v2_message_search WHERE orchestration_v2_message_search MATCH 'apricot'"
 expected, = left.execute(search).fetchone()

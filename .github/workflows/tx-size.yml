@@ -2,7 +2,7 @@ name: Synthetic history capacity
 on:
   push:
     branches: [tx/light-copy]
-    paths: [.github/workflows/tx-size.yml, tx/check/size.py, tx/check/seed.py, tx/check/verify.py]
+    paths: [.github/workflows/tx-size.yml, tx/check/size.py, tx/check/seed.py, tx/check/verify.py, tx/check/extract.py]
 permissions: {}
 jobs:
   schema:
@@ -54,7 +54,32 @@ jobs:
           DDL: ${{ needs.schema.outputs.ddl }}
         run: |
           cd "$RUNNER_TEMP"
-          for file in size.py verify.py; do
+          for file in size.py verify.py extract.py; do
             curl -fsSL --retry 3 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/tx/check/$file" -o "$file"
           done
           python3 -IuB size.py
+      - name: Fetch the stable release
+        run: |
+          git init -q
+          git sparse-checkout set --no-cone '/*' '!/.repos/' '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch -q --no-tags --filter=blob:none --depth=1 origin 54edf6af83e72fefa86c2977afdd762b9075101c
+          git checkout -q --detach FETCH_HEAD
+      - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+      - run: vp install --frozen-lockfile --filter=t3...
+      - name: Migrate the candidate and repeat the independent check
+        working-directory: apps/server
+        run: |
+          /usr/bin/time -v node --input-type=module <<'JS'
+          import * as SQLite from "@t3tools/shared/nodeSqliteClient";
+          import * as Effect from "effect/Effect";
+          import { runMigrations } from "./src/persistence/Migrations.ts";
+          const steps = await Effect.runPromise(runMigrations().pipe(Effect.provide(SQLite.layer({filename:process.env.CANDIDATE}))));
+          if (steps.at(-1)?.[0] !== 185) throw Error("Incomplete migration");
+          JS
+          stat -c '%s bytes' "$CANDIDATE"
+          python3 -IuB "$RUNNER_TEMP/verify.py" "$SOURCE_DB" "$CANDIDATE"

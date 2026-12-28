@@ -7,16 +7,12 @@ assert __debug__ and os.environ["RUNNER_ENVIRONMENT"] == "github-hosted"
 assert os.environ["GITHUB_REF"] == "refs/heads/tx/light-copy"
 assert Path.cwd() == Path(os.environ["RUNNER_TEMP"]).resolve()
 ddl, migrations = json.loads(gzip.decompress(base64.b64decode(os.environ["DDL"])))
-P = "orchestration_v2_projection_"
+sys.path.insert(0,str(Path(__file__).parent))
+from extract import P, copy, schema
 print("SQLite", sqlite3.sqlite_version, "objects", len(ddl))
 G = 10**9
 stamp = "2026-05-01T00:00:00.000Z"
 old = "2026-04-01T00:00:00.000Z"
-
-def schema(q, rows):
-    for kind in ("table","index","trigger","view"):
-        for t,n,sql in rows:
-            if t == kind: q(sql)
 
 def populate(db, goal):
     q = db.execute
@@ -79,40 +75,6 @@ def populate(db, goal):
     print("counts",q("SELECT count(*) FROM orchestration_events").fetchone(),
           "free bytes",q("PRAGMA freelist_count").fetchone()[0]*4096)
 
-def copy(src,dst):
-    dst.parent.mkdir()
-    with closing(sqlite3.connect(dst.as_uri(),uri=True)) as db, db:
-        q = db.execute
-        db.executescript("PRAGMA temp_store=MEMORY; PRAGMA cache_size=-128000;")
-        q("ATTACH ? AS src",(src.as_uri()+"?mode=ro&immutable=1",))
-        q("BEGIN")
-        assert q("SELECT max(migration_id) FROM src.effect_sql_migrations").fetchone()==(133,)
-        q("CREATE TEMP TABLE retired(id TEXT PRIMARY KEY)")
-        q(f"""INSERT INTO retired SELECT thread_id FROM src.{P}threads
-          WHERE json_extract(payload_json,'$.lineage.relationshipToParent')='subagent'
-          AND julianday(json_extract(payload_json,'$.settledAt'))<julianday(?)-7
-          AND thread_id NOT IN (SELECT thread_id FROM src.scheduled_tasks WHERE thread_id IS NOT NULL)""",(stamp,))
-        print("retired",q("SELECT count(*) FROM retired").fetchone())
-        tables = {n:k for _,n,k,*_ in q("PRAGMA src.table_list") if not n.startswith("sqlite_")}
-        rows = list(q("SELECT type,name,sql FROM src.sqlite_schema WHERE sql IS NOT NULL AND name NOT GLOB 'sqlite_*'"))
-        schema(q,[(t,n,s) for t,n,s in rows if tables.get(n) != "shadow" and
-                  (t in ("table","index") or n=="orchestration_v2_message_search_insert")])
-        for name in sorted(tables,key=lambda n:n==P+"messages"):
-            if tables[name]!="table": continue
-            fields = [r[1] for r in q(f'PRAGMA src.table_info("{name}")')]
-            where = ""
-            projection = "*"
-            if name=="scheduled_tasks":
-                projection = ",".join("0" if f=="enabled" else f for f in fields)
-            elif name=="orchestration_events":
-                where = "WHERE aggregate_kind!='thread' OR stream_id NOT IN retired"
-            elif "thread_id" in fields:
-                where = "WHERE thread_id IS NULL OR thread_id NOT IN retired"
-            q(f'INSERT INTO main."{name}" SELECT {projection} FROM src."{name}" {where}')
-        schema(q,[(t,n,s) for t,n,s in rows if t in ("trigger","view") and n!="orchestration_v2_message_search_insert"])
-        assert not q("PRAGMA main.foreign_key_check").fetchall()
-    shutil.copytree(src.parent/"attachments",dst.parent/"attachments")
-
 def io():
     return {k:int(v) for k,v in (s.split(":") for s in Path("/proc/self/io").read_text().splitlines())}
 
@@ -126,7 +88,7 @@ def measure(src,dst):
     sampler.start()
     try:
         before = io()
-        copy(src,dst)
+        copy(src,dst,stamp)
         after = io()
     finally:
         stop.set()
@@ -153,3 +115,6 @@ for scale in ([20] if limit==20 else [limit//2,limit]):
     with src.open("rb") as f: os.posix_fadvise(f.fileno(),0,0,os.POSIX_FADV_DONTNEED)
     measure(src,dst)
     if scale!=limit: shutil.rmtree(root)
+    else:
+        with open(os.environ["GITHUB_ENV"],"a") as out:
+            print(f"SOURCE_DB={src}\nCANDIDATE={dst}",file=out)
