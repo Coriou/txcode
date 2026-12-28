@@ -29,3 +29,26 @@ the command into a shared location. Use one version at a time. This build
 does not register the original URL schemes. Sign-in callbacks that require
 the original app may fail. Do not point either version at the other profile.
 The capacity test uses generated rows and cannot transfer an actual profile.
+
+Offline history export (experimental)
+tx/offline.py needs Python 3.11+ with SQLite JSON and FTS5 on macOS or
+Linux. It accepts two absolute paths, a closed schema-133 home and an
+absent sibling. Test only on disposable homes pending independent review.
+Keep both apps and service launchers stopped. Use a private, local disk
+and a trusted, stationary source. Renames or mount changes during the
+export are unsupported. No linked files, SQLite sidecars or missing server
+lock file are accepted. Never remove a journal to make a check pass.
+
+The export keeps the environment ID, conversations, message files and
+paused schedules. Settled helpers older than seven days are omitted unless
+needed by a schedule or as ancestors. Check inventory.json in the new
+home for counts, missing targets, disconnected folders and paused names.
+Links inside prose stay unchanged. Keep this inventory private along with
+messages, prompts, tool output and attachments, which can contain secrets.
+
+This is a history transfer. Project paths are detached, providers disabled,
+unfinished runs cancelled and most events omitted. It skips browser data,
+sign-ins, key stores, webhooks, peer links, settings, workflows and pending
+actions. Keep the original intact. Never run both apps at once. There is
+no sync back. A killed export can leave a private .offline-* staging folder.
+Do not start a server there.

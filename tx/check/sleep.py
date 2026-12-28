@@ -81,6 +81,15 @@ def seed():
                        name=asset+".txt",mimeType="text/plain",sizeBytes=7)] if settled else [])
             add(P+"messages", message_id=msg["id"], thread_id=tid, run_id=run, role="user",
                 streaming=0, created_at=old, updated_at=stamp, payload_json=msg)
+            if settled:
+                item = dict(id="item-"+tid,threadId=tid,runId=None,nodeId=None,providerThreadId=None,
+                    providerTurnId=None,nativeItemRef=None,parentItemId=None,ordinal=1,status="completed",
+                    title=None,startedAt=old,completedAt=stamp,updatedAt=stamp,createdBy="user",
+                    creationSource="web",type="user_message",messageId=msg["id"],inputIntent="turn_start",
+                    text=msg["text"],attachments=msg["attachments"])
+                add(P+"turn_items",turn_item_id=item["id"],thread_id=tid,ordinal=1,type="user_message",
+                    status="completed",updated_at=stamp,payload_json=item)
+                q("INSERT INTO orchestration_v2_turn_item_positions VALUES (?,?,1)",(tid,item["id"]))
             if run:
                 live = tid == "recover"
                 record = dict(id=run, threadId=tid, ordinal=1, providerInstanceId="codex",
@@ -153,7 +162,7 @@ def seed():
                 last_run_status="never", run_count=0, thread_mode="new_thread",next_run_at=due,
                 webhook_token="fixture-token" if not due else None, webhook_secret="fixture-secret" if not due else None)
         add("peer_environment_links",environment_id="peer",secret_name="fixture-name",label="peer",
-            urls_json=[peer_url],access="read-only",linked_at=stamp,expires_at=iso(now+timedelta(days=1)))
+            urls_json=[peer_url],fenced=1,access="read-only",linked_at=stamp,expires_at=iso(now+timedelta(days=1)))
         add("orchestration_v2_effect_outbox",effect_id="cleanup",command_id="cmd",thread_id="child",
             effect_type="terminal.cleanup",payload_json=dict(type="terminal.cleanup"),status="pending",
             attempt_count=0,available_at=old,created_at=old,updated_at=old)
@@ -238,6 +247,12 @@ def launch(home):
                 break
             if (home/"userdata/server-runtime.json").exists():
                 webhook(home)
+                if home == dst:
+                    read = subprocess.run(["node",server/"src/bin.ts","thread","show","main","--json",
+                                           "--base-dir",home],cwd=root/"sandbox",env=env,
+                                          capture_output=True,timeout=30)
+                    check(read.returncode == 0 and b"hello main" in read.stdout)
+                    print("settled message read through server CLI")
                 time.sleep(22)
                 break
             time.sleep(1)
