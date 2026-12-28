@@ -1,0 +1,79 @@
+name: Native Intel profile continuity
+on:
+  push:
+    branches: [tx/way-c]
+    paths: [.github/workflows/way-c-mac.yml]
+permissions: {}
+env:
+  VERSION: 0.1.18
+jobs:
+  build:
+    if: github.repository == 'Coriou/txcode'
+    runs-on: macos-26-intel
+    timeout-minutes: 40
+    steps:
+      - name: Fetch the exact revision
+        run: |
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git sparse-checkout set --no-cone '/*' '!/.repos/' '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
+          git fetch -q --no-tags --filter=blob:none --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+      - run: vp install --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+      - run: node tx/rename.mjs .
+      - name: Build the unsigned Intel package without an update address
+        run: |
+          export TMPDIR="$(cd "$TMPDIR" && pwd -P)" T3CODE_DESKTOP_SIGNED=false T3CODE_DESKTOP_UPDATE_REPOSITORY=
+          unset GITHUB_REPOSITORY
+          vp run dist:desktop:dmg:x64 --build-version "$VERSION" --output-dir "$RUNNER_TEMP/out"
+      - name: Compare packaged identities and reuse the disposable browser and database
+        run: |
+          test "$(uname -m)" = x86_64
+          test "$(sysctl -in sysctl.proc_translated)" != 1
+          python3 -IuB - "$RUNNER_TEMP/out/Tx-Code-$VERSION-x64.dmg" "$VERSION" <<'PY'
+          from pathlib import Path
+          import urllib.request
+          __file__ = str(Path("tx/check/package.py").resolve())
+          prefix = Path(__file__).read_text().split("assert old.name==")[0]
+          exec(prefix.replace("refs/heads/tx/light-copy","refs/heads/tx/way-c"))
+          for bundle in (old,new):
+              info=plist(bundle)
+              schemes={s for t in info["CFBundleURLTypes"] for s in t["CFBundleURLSchemes"]}
+              say("identity",bundle.name,info["CFBundleIdentifier"],packaged_manifest(bundle)["name"],sorted(schemes))
+              assert bundle.name=="Tx Code.app" and info["CFBundleIdentifier"]=="net.coriou.txcode"
+              assert "t3code" in schemes and packaged_manifest(bundle)["name"]=="t3code"
+          assert packaged_manifest(new)["t3codeCommitHash"]==os.environ["GITHUB_SHA"][:12]
+          assert not list(new.rglob("*app-update.yml"))
+          base,first=home/".txcode",support/"txcode-v2"
+          source=base/"userdata"
+          assert not base.exists() and not first.exists()
+          source.mkdir(parents=True)
+          shutil.copyfile(repo/"scripts/fixtures/desktop-launch/statev2.sqlite",source/"statev2.sqlite")
+          def origin():
+              return json.loads((source/"server-runtime.json").read_text())["origin"]
+          def session():
+              req=urllib.request.Request(origin()+"/api/auth/session",headers={"Authorization":"Bearer "+token})
+              with urllib.request.urlopen(req,timeout=5) as response:
+                  return json.load(response).get("authenticated")==True
+          with desktop(old,base,OLD):
+              address=origin()
+              token=must(base/"bin/t3","auth","session","issue","--label","fixture","--token-only").strip().splitlines()[-1]
+              say("before, test session",session())
+              assert page("localStorage.setItem('test-restart','fruit'); localStorage.getItem('test-restart')")=="fruit"
+              time.sleep(3)
+          schema,rows,texts=threads(source)
+          assert schema==133 and first.is_dir() and len(rows)>=2 and texts
+          with desktop(new,base,version):
+              say("same address",address==origin(),"same test session",session())
+              assert page("localStorage.getItem('test-restart')")=="fruit"
+              say("original browser value is visible")
+          head,after,messages=threads(source)
+          say("migration",head,"threads unchanged",rows==after,"texts unchanged",texts==messages)
+          assert head==185 and rows==after and texts==messages
+          PY
