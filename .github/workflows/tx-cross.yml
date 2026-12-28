@@ -61,8 +61,8 @@ jobs:
             ps -axo flags=,comm= | grep -E '/Tx Code( Light)?\.app/Contents/MacOS/' >> "$seen" || true
             sleep 1
           done & watcher=$!
+          trap 'kill "$watcher"' EXIT
           python3 -IuB tx/check/package.py "$RUNNER_TEMP/out/Tx-Code-Light-$VERSION-x64.dmg" "$VERSION"
-          kill "$watcher"
           python3 -I - "$seen" <<'EOF'
           import collections, sys
           apps = collections.defaultdict(list)

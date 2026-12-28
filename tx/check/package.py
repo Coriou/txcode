@@ -102,7 +102,16 @@ def desktop(app, data, expected):
         stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     server = None
     try:
-        assert wait(lambda: page("!!window.desktopBridge && document.querySelectorAll('li[data-thread-item]').length"),120), proc.poll()
+        # The first start under translation compiles the whole app, so an Intel app gets longer on Apple silicon.
+        seconds = 420 if os.uname().machine=="arm64" else 120
+        began = time.monotonic()
+        if not wait(lambda: page("!!window.desktopBridge && document.querySelectorAll('li[data-thread-item]').length"),seconds):
+            for probe in ("location.href","document.readyState","!!window.desktopBridge","(document.body?.innerText ?? '').slice(0,400)"):
+                try: say(probe,"=",repr(page(probe)))
+                except Exception as error: say(probe,"failed:",repr(error))
+            say("Exit code",proc.poll(),"· server state file",(user/"server-runtime.json").exists())
+            raise AssertionError(f"{app.name} listed no thread within {seconds} s")
+        say(app.name,"listed its threads after",round(time.monotonic()-began),"s")
         state = json.loads((user/"server-runtime.json").read_text())
         server = state["pid"]
         assert state["serverVersion"]==expected
