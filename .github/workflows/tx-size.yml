@@ -1,0 +1,40 @@
+name: Synthetic history capacity
+on:
+  push:
+    branches: [tx/light-copy]
+    paths: [.github/workflows/tx-size.yml, tx/check/size.py, tx/check/seed.py, tx/check/verify.py]
+permissions: {}
+jobs:
+  schema:
+    if: github.repository == 'Coriou/txcode'
+    runs-on: macos-26-intel
+    timeout-minutes: 10
+    outputs:
+      ddl: ${{ steps.seed.outputs.ddl }}
+    steps:
+      - name: Read the old schema in a disposable home
+        id: seed
+        run: |
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/tx/check/seed.py" -o seed.py
+          python3 -IuB seed.py
+  trial:
+    needs: schema
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check capacity and reclaim unused SDK space on this disposable VM
+        run: |
+          df -B1 "$RUNNER_TEMP"
+          if (( $(df --output=avail -B1 "$RUNNER_TEMP" | tail -1) < 45000000000 )); then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/powershell
+          fi
+          df -B1 "$RUNNER_TEMP"
+      - name: Generate, extract and independently compare
+        env:
+          DDL: ${{ needs.schema.outputs.ddl }}
+        run: |
+          cd "$RUNNER_TEMP"
+          for file in size.py verify.py; do
+            curl -fsSL --retry 3 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/tx/check/$file" -o "$file"
+          done
+          python3 -IuB size.py
