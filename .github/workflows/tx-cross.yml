@@ -30,6 +30,7 @@ jobs:
       - name: Build the unsigned Intel package without an update address
         run: |
           # macOS 15 machines default to Xcode 16, which lacks the macOS 26 speech types.
+          rustup target add x86_64-apple-darwin
           export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
           export TMPDIR="$(cd "$TMPDIR" && pwd -P)" T3CODE_DESKTOP_SIGNED=false T3CODE_DESKTOP_UPDATE_REPOSITORY=
           unset GITHUB_REPOSITORY
