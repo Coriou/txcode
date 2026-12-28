@@ -78,7 +78,7 @@ def publish(folder, target):
 
 
 def export(home, target, build):
-    require(home.is_absolute() and home.resolve(strict=True) == home and
+    require(home != home.parent and home.is_absolute() and home.resolve(strict=True) == home and
             target.parent == home.parent and not os.path.lexists(target),
             "Use an absolute physical path and a new sibling destination")
     with tempfile.TemporaryDirectory(prefix=".offline-", dir=target.parent) as temp:
@@ -137,11 +137,16 @@ def select_history(q, stamp, report):
     report["removed child links"] = list(q(
         f"SELECT thread_id,child_thread_id FROM src.{P}subagents "
         f"WHERE thread_id NOT IN retired AND child_thread_id IN retired"))
+    report["disconnected thread folders"] = list(q(
+        f"SELECT thread_id,json_extract(payload_json,'$.worktreePath') FROM src.{P}threads "
+        "WHERE thread_id NOT IN retired AND json_extract(payload_json,'$.worktreePath') IS NOT NULL"))
     report["omitted transfers"] = list(q(
         f"SELECT source_thread_id,target_thread_id FROM src.{P}context_transfers"))
     report["removed provider sessions"] = list(q(
         f"SELECT provider_session_id,thread_id FROM src.{P}provider_sessions"))
     report["detached projects"] = list(q("SELECT project_id,title,workspace_root FROM src.projection_projects"))
+    report["omitted handoffs"] = list(q(
+        f"SELECT thread_id,context_handoff_id FROM src.{P}context_handoffs"))
     report["cancelled runs"] = list(q(
         f"SELECT thread_id,run_id,status FROM src.{P}runs WHERE status IN {ACTIVE}"))
     tasks = list(q("SELECT task_id,title,enabled,json_extract(schedule_json,'$.type'),thread_id "
@@ -190,6 +195,9 @@ def transfer(q, name, target, report):
                      payload_json="""json_set(payload_json,'$.providerSessionId',NULL,
                      '$.nativeThreadRef',NULL,'$.nativeConversationHeadRef',NULL,
                      '$.handoffIds',json('[]'),'$.status','idle','$.pendingBackgroundTasks',json('[]'))""")
+    elif name == P + "runs":
+        edits.update(payload_json="""json_remove(json_replace(payload_json,'$.contextHandoffId',NULL),
+                     '$.delegatedCompletion','$.workspacePreparation','$.steerWhenReadyRunId')""")
     elif name == P + "threads":
         edits.update(active_provider_thread_id="NULL", payload_json="""json_remove(
           json_replace(payload_json,'$.activeProviderThreadId',NULL,'$.worktreePath',NULL),
@@ -201,6 +209,7 @@ def transfer(q, name, target, report):
         edits["status"] = f"CASE WHEN status IN {ACTIVE} THEN 'cancelled' ELSE status END"
         edits["payload_json"] = (f"CASE WHEN status IN {ACTIVE} THEN "
                                  f"json_set({payload},'$.status','cancelled') ELSE {payload} END")
+    require(edits.keys() <= set(fields), "Unknown column")
     projection = ",".join(edits.get(f, f'"{f}"') for f in fields)
     expected = q(f'SELECT count(*) FROM src."{name}" WHERE {where}').fetchone()[0]
     q(f'INSERT INTO main."{name}" SELECT {projection} FROM src."{name}" WHERE {where}', params)
@@ -280,6 +289,7 @@ def build(state, files, stage, target, stamp=None):
         q("BEGIN")
         tables, deferred = contract(q)
         select_history(q, stamp, report)
+        require(HISTORY <= set(tables), "Missing history table")
         for name in sorted(tables, key=lambda n: n == P + "messages"):
             transfer(q, name, target, report)
         q("DELETE FROM main.sqlite_sequence")
@@ -301,6 +311,9 @@ def build(state, files, stage, target, stamp=None):
     identity = (state / "environment-id").read_text().strip()
     require(str(uuid.UUID(identity)) == identity, "Unknown environment identity")
     (out / "environment-id").write_text(identity + "\n")
+    report["history"] = dict(threads=report["copied"][P+"threads"],
+                             messages=report["copied"][P+"messages"],
+                             attachments=report["copied"]["attachments"])
     receipt = stage / "inventory.json"
     receipt.write_text(json.dumps(report, indent=2, ensure_ascii=False))
     receipt.chmod(0o600)

@@ -174,12 +174,17 @@ def marks(home):
             seen.add("outbox")
         if q("SELECT 1 FROM orchestration_v2_effect_outbox WHERE effect_id LIKE 'effect:restart-continuation:%'").fetchone():
             seen.add("restart")
+        # On restart the server holds queued user messages instead of sending them.
+        if q(f"""SELECT 1 FROM {P}runs WHERE thread_id='queue' AND status='queued'
+                 AND json_extract(payload_json,'$.queueHeld')=1""").fetchone():
+            seen.add("queue-held")
         if q(f"SELECT 1 FROM {P}runs WHERE thread_id='queue' AND status NOT IN ('cancelled','queued')").fetchone():
-            seen.add("queue")
+            seen.add("queue-started")
         if q(f"SELECT 1 FROM {P}runs WHERE run_id NOT IN ('run-queue','run-recover')").fetchone():
             seen.add("new-run")
         if home == dst:
             check(not q("SELECT 1 FROM orchestration_v2_effect_outbox").fetchone())
+            check(q(f"SELECT count(*) FROM {P}runs WHERE status='cancelled'").fetchone()==(2,))
             check(q(f"SELECT count(*) FROM {P}messages").fetchone()==(3,))
             check(q("SELECT count(*) FROM scheduled_tasks WHERE enabled=0").fetchone()==(2,))
         return seen
@@ -299,7 +304,7 @@ def run():
         effects = marks(dst)
         print("copy",i,sorted(effects))
         check(not effects and before==digest(src))
-    check({"provider","git","settle","past","future","outbox","restart","queue"} <= observed)
+    check({"provider","git","settle","past","future","outbox","restart","queue-held"} <= observed)
 
 
 run()

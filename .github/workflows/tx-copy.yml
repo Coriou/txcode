@@ -50,12 +50,13 @@ jobs:
           sudo mount -t tmpfs -o size=1m,mode=1777 tmpfs "$full"
           trap 'sudo umount "$full"' EXIT
           python3 -IOB tx/check/boundary.py "$full"
-  history:
+  startup:
     needs: schema
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - name: Fetch this branch
+      - &checkout
+        name: Fetch this branch
         run: |
           git init -q
           git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
@@ -75,6 +76,19 @@ jobs:
         run: |
           echo "$EMPTY" | base64 -d | gzip -d > "$RUNNER_TEMP/empty.sqlite"
           python3 -IuB tx/check/sleep.py
+  capacity:
+    needs: schema
+    if: contains(github.event.head_commit.message, '[capacity]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+      - run: vp install --frozen-lockfile --filter=t3...
       - name: Copy an invented history and migrate
         env:
           EMPTY: ${{ needs.schema.outputs.empty }}
@@ -87,9 +101,16 @@ jobs:
           import * as SQLite from "@t3tools/shared/nodeSqliteClient";
           import * as Effect from "effect/Effect";
           import { runMigrations } from "./src/persistence/Migrations.ts";
+          import { statfsSync } from "node:fs";
+          const free = () => { const s = statfsSync(process.env.RUNNER_TEMP); return s.bavail * s.bsize; };
+          const initial = free();
+          let low = initial;
+          const timer = setInterval(() => { low = Math.min(low, free()); }, 200).unref();
           const steps = await Effect.runPromise(runMigrations().pipe(Effect.provide(SQLite.layer({filename:process.env.RUNNER_TEMP+"/experiment-20/new/userdata/statev2.sqlite"}))));
+          clearInterval(timer);
+          console.log("Migration extra peak bytes sampled", initial - Math.min(low, free()));
           if (steps.at(-1)?.[0] !== 185) throw Error("Incomplete migration");
           JS
           cd "$RUNNER_TEMP/experiment-20"
           stat -c '%s bytes' new/userdata/statev2.sqlite
-          python3 -IuB "$GITHUB_WORKSPACE/tx/check/verify.py" {old,new}/userdata/statev2.sqlite
+          python3 -IuB "$GITHUB_WORKSPACE/tx/check/verify.py" "$PWD"/{old,new}/userdata/statev2.sqlite
