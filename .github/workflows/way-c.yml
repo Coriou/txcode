@@ -8,7 +8,7 @@ jobs:
   restart:
     if: github.repository == 'Coriou/txcode'
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 15
     steps:
       - name: Fetch both revisions
         run: |
@@ -32,4 +32,4 @@ jobs:
           vp install --frozen-lockfile --filter=t3... --filter=@t3tools/scripts...
           node tx/rename.mjs .
       - name: Exercise restart
-        run: python3 -IuB tx/check/restart.py
+        run: python3 -IuB tx/check/conversion.py
