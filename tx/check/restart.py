@@ -1,5 +1,5 @@
 """Disposable runner only. Neither server receives credentials or a real profile."""
-import json, os, shutil, sqlite3, subprocess, time, urllib.request, uuid
+import json, os, sys, hashlib, shutil, sqlite3, subprocess, time, urllib.request, uuid
 from contextlib import closing, contextmanager
 from pathlib import Path
 
@@ -23,7 +23,7 @@ def ask(*args):
     result = subprocess.run(command(old,*args),env=env,cwd=project,capture_output=True,text=True,timeout=65)
     assert not result.returncode, (args[0],result.stderr[-650:])
     return result.stdout.strip()
-def wait(f,seconds=50):
+def wait(f,seconds=2700):
     end=time.monotonic()+seconds
     while time.monotonic()<end:
         try:
@@ -190,15 +190,34 @@ with closing(sqlite3.connect(db)) as c,c:
     assert q("select count(*) from scheduled_tasks").fetchone()==(5,)
     print("history",q("select max(migration_id) from effect_sql_migrations").fetchone())
 
+large="--large" in sys.argv
+if large:
+    sys.path.insert(0,str(Path(__file__).parent))
+    from volume import expand
+    expand(db,P,pid,past)
+
 def snapshot():
     with closing(sqlite3.connect(db)) as c:
         q=c.execute
         assert list(q("pragma integrity_check"))==[("ok",)] and not list(q("pragma foreign_key_check"))
         def rows(table,cols):
-            return {k:rest for k,*rest in q(f"select {cols} from {table}")}
+            return {k:rest for k,*rest in q(f"select {cols} from {table} where {cols.split(',')[0]} not glob 'bulk-*'")}
         def payloads(table,key,fields):
-            return {k:[json.loads(p).get(f) for f in fields.split()] for k,p in q(f"select {key},payload_json from {P}{table}")}
-        return dict(threads=payloads("threads","thread_id","id title projectId lineage pinnedAt archivedAt settledAt modelSelection"),
+            return {k:[json.loads(p).get(f) for f in fields.split()] for k,p in q(f"select {key},payload_json from {P}{table} where {key} not glob 'bulk-*'")}
+        summary={}
+        if large:
+            for table,field in (("threads","thread_id"),("messages","message_id"),("runs","run_id"),("provider_threads","provider_thread_id"),
+                                ("provider_sessions","provider_session_id"),("checkpoints","checkpoint_id")):
+                digest=hashlib.sha256()
+                count=0
+                for item,body in q(f"select {field},payload_json from {P}{table} where {field} glob 'bulk-*' order by rowid"):
+                    digest.update((item+body).encode())
+                    count+=1
+                summary[table]=[count,digest.hexdigest()]
+            for table in (P+"turn_items",P+"nodes","orchestration_events","orchestration_command_receipts"):
+                summary[table]=q(f"select count(*) from {table} where "+("thread_id" if table.startswith(P) else "stream_id" if table=="orchestration_events" else "aggregate_id")+" glob 'bulk-*'").fetchone()
+            print("volume",[(k,v[0]) for k,v in summary.items()])
+        return dict(bulk=summary,threads=payloads("threads","thread_id","id title projectId lineage pinnedAt archivedAt settledAt modelSelection"),
             messages=payloads("messages","message_id","threadId role text attachments"),
             sessions=payloads("provider_sessions","provider_session_id","id driver providerInstanceId"),
             native=payloads("provider_threads","provider_thread_id","nativeThreadRef providerSessionId"),
@@ -221,16 +240,21 @@ def size(path):
 def meter(label):
     stop=threading.Event()
     available=shutil.disk_usage(work).free
-    peak=[0]*5
+    peak=[0]*7
     def sample():
         while not stop.is_set():
             sizes=[size(db),size(Path(str(db)+"-wal")),sum(size(p) for p in scratch.glob("*")),
-                   available-shutil.disk_usage(work).free,0]
+                   available-shutil.disk_usage(work).free,0,0,0]
             if (work/"pid").exists():
                 try:
                     pid=(work/"pid").read_text()
                     for line in Path(f"/proc/{pid}/status").read_text().splitlines():
-                        if line.startswith("VmHWM:"): sizes[-1]=int(line.split()[1])*1024
+                        if line.startswith("VmHWM:"): sizes[4]=int(line.split()[1])*1024
+                    io=dict(line.split(":") for line in Path(f"/proc/{pid}/io").read_text().splitlines())
+                    sizes[5:]=[int(io["read_bytes"]),int(io["write_bytes"])]
+                    if large:
+                        for fd in Path(f"/proc/{pid}/fd").iterdir():
+                            if "(deleted)" in os.readlink(fd) and fd.is_file(): sizes[2]+=size(fd)
                 except OSError: pass
             peak[:]=map(max,peak,sizes)
             stop.wait(.02)
@@ -241,13 +265,25 @@ def meter(label):
     finally:
         stop.set()
         thread.join()
-        print(label,"elapsed",round(time.monotonic()-start,3),"peaks db wal temp fs_delta rss",peak)
+        print(label,"elapsed",round(time.monotonic()-start,3),"peaks db wal temp fs_delta rss read write",peak)
 baseline=snapshot()
 with closing(sqlite3.connect(db)) as c:
     owners=dict(c.execute(f"select provider_thread_id,thread_id from {P}provider_threads"))
 print("initial",Counter(s for t,s in baseline["runs"].values()),"providers",Counter(r[1] for r in baseline["sessions"].values()))
 saved=work/"saved"
-shutil.copytree(data,saved)
+def cold():
+    with db.open("rb") as f:
+        os.fsync(f.fileno())
+        os.posix_fadvise(f.fileno(),0,0,os.POSIX_FADV_DONTNEED)
+def recover():
+    shutil.copytree(saved,data)
+    cold()
+if large:
+    print("available before copies",shutil.disk_usage(work).free)
+    data.rename(saved)
+    recover()
+else:
+    shutil.copytree(data,saved)
 prepare("restarted",True)
 def trial(root,label):
     calls.write_text("")
@@ -257,6 +293,11 @@ def trial(root,label):
             print("ready",round(time.monotonic()-start,3))
             time.sleep(14)
     now=snapshot()
+    assert now["bulk"]==baseline["bulk"]
+    for field in ("threads","projects","attachment","sessions","native","checkpoints","messages"):
+        assert all(now[field].get(k)==v for k,v in baseline[field].items()), field
+    for key in ("once","interval","fixed","off"):
+        assert now["tasks"][key]==baseline["tasks"][key],key
     with closing(sqlite3.connect(db)) as c:
         print("failed tasks",list(c.execute("select task_id,substr(last_run_error,1,160) from scheduled_tasks where last_run_status='failed'")))
         print("integrity ok, migration",c.execute("select max(migration_id) from effect_sql_migrations").fetchone()[0])
@@ -276,26 +317,34 @@ def trial(root,label):
     print("runs",[(names.get(t,"new"),s) for t,s in now["runs"].values()])
     print("retry state",[now["retry"].get(k) for k,v in baseline["retry"].items() if v[2]=="fixture retry"])
     print("tasks",[(k,v[:4]) for k,v in now["tasks"].items()])
+    if label=="update" and control: print("same settings",now["settings"]==control["settings"])
     return now
 def restore():
     with meter("replace"):
-        shutil.rmtree(data)
-        shutil.copytree(saved,data)
+        if large: data.rename(work/"control")
+        else: shutil.rmtree(data)
+        recover()
     assert snapshot()==baseline
+    cold()
 print("initial settings",sorted(baseline["settings"]))
 print("before",[(k,v[:4]) for k,v in baseline["tasks"].items()])
-control=trial(old,"control")
-restore()
+if not large or shutil.disk_usage(work).free>=2*size(db)+5_000_000_000:
+    control=trial(old,"control")
+    restore()
+else:
+    control=None
 updated=trial(repo,"update")
 
 # Compare a clean return first. Try the wrong file last, in isolation.
 converted=work/"converted"
 data.rename(converted)
 with meter("restore clean"):
-    shutil.copytree(saved,data)
+    recover()
 assert baseline==snapshot()
+cold()
 back=trial(old,"restored")
-print("same recovery",[(k,back[k]==control[k]) for k in ("threads","settings","projects","attachment","tasks","checkpoints")])
+if control: print("same recovery",[(k,back[k]==control[k]) for k in ("threads","settings","projects","attachment","tasks","checkpoints")])
+if large: sys.exit(0)
 data.rename(work/"returned")
 converted.rename(data)
 try:
