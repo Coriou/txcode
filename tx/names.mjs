@@ -81,6 +81,7 @@ export const change = [
   { file: packager, find: '"T3 Code lets commands run', count: 3, put: '"Tx Code lets commands run', advisory: true, why: "Permission texts" },
   { file: packager, find: '"T3 Code transcribes', count: 1, put: '"Tx Code transcribes', advisory: true, why: "Permission text" },
   { file: packager, find: 'name: "T3 Code",\n          schemes', count: 2, put: 'name: "Tx Code",\n          schemes', advisory: true, why: "Name shown for links" },
+  { file: `${desktop}/app/DesktopAppIdentity.ts`, find: '`${environment.branding.baseName} ${environment.branding.stageLabel}`,', count: 1, put: 'environment.isPackaged && environment.platform === "darwin" ? "Tx Code Nightly" : environment.branding.baseName + " " + environment.branding.stageLabel,', why: "Keep the packaged Mac name used by the nightly" },
   { file: `${desktop}/app/DesktopEnvironment.ts`, find: 'APP_BASE_NAME = "T3 Code"', count: 1, put: 'APP_BASE_NAME = "Tx Code"', why: "Window and menu" },
   { file: `${desktop}/backend/DesktopLocalEnvironmentAuth.ts`, find: '"T3 Code Desktop"', count: 1, put: '"Tx Code Desktop"', advisory: true, why: "Name in the list of connected devices" },
   { file: "apps/web/src/branding.ts", find: '?? "T3 Code"', count: 1, put: '?? "Tx Code"', why: "Name in a browser" },

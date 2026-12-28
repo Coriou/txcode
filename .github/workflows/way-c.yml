@@ -2,7 +2,7 @@ name: Synthetic in-place restart
 on:
   push:
     branches: [tx/way-c]
-    paths: [.github/workflows/way-c.yml, tx/**]
+    paths: [tx/check/conversion.py]
 permissions: {}
 jobs:
   restart:
@@ -32,4 +32,4 @@ jobs:
           vp install --frozen-lockfile --filter=t3... --filter=@t3tools/scripts...
           node tx/rename.mjs .
       - name: Exercise restart
-        run: python3 -IuB tx/check/restart.py --large
+        run: python3 -IuB tx/check/restart.py

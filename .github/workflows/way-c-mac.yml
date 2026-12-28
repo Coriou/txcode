@@ -41,6 +41,7 @@ jobs:
           import urllib.request
           __file__ = str(Path("tx/check/package.py").resolve())
           prefix = Path(__file__).read_text().split("assert old.name==")[0]
+          prefix=prefix.replace('args.append("--use-mock-keychain")','pass').replace('&immutable=1','')
           exec(prefix.replace("refs/heads/tx/light-copy","refs/heads/tx/way-c"))
           for bundle in (old,new):
               info=plist(bundle)
@@ -55,25 +56,71 @@ jobs:
           assert not base.exists() and not first.exists()
           source.mkdir(parents=True)
           shutil.copyfile(repo/"scripts/fixtures/desktop-launch/statev2.sqlite",source/"statev2.sqlite")
-          def origin():
-              return json.loads((source/"server-runtime.json").read_text())["origin"]
-          def session():
-              req=urllib.request.Request(origin()+"/api/auth/session",headers={"Authorization":"Bearer "+token})
-              with urllib.request.urlopen(req,timeout=5) as response:
-                  return json.load(response).get("authenticated")==True
+          # Only check metadata on the disposable hosted VM. Never export a key or a cookie jar.
+          def identities():
+              names=("Tx Code","Tx Code Nightly","Tx Code Beta","t3code","Electron","T3 Code")
+              return [n for n in names if run("security","find-generic-password","-a",n,"-s",n+" Safe Storage").returncode==0]
+          before=identities()
+          common=dict(connectionId="bearer:garden",environmentId="garden",label="Garden")
+          catalog=dict(schemaVersion=1,targets=[dict(_tag="BearerConnectionTarget",**common)],
+              profiles=[dict(_tag="BearerConnectionProfile",httpBaseUrl="http://127.0.0.1:41234/",
+                             wsBaseUrl="ws://127.0.0.1:41234/",**common)],
+              credentials=[dict(connectionId=common["connectionId"],credential=dict(_tag="BearerConnectionCredential",token="fruit"))],
+              disabledEnvironmentIds=["garden"],remoteDpopTokens=[],pinnedEnvironmentIds=[])
+          def cookie(value=None):
+              params={"urls":["https://garden.invalid/"]}
+              if value:
+                  params=dict(url=params["urls"][0],name="garden",value=value,expires=int(time.time())+3600,secure=True)
+              method="Network.setCookie" if value else "Network.getCookies"
+              code="""
+              const [port,method,params]=process.argv.slice(1);
+              const pages=await (await fetch('http://127.0.0.1:'+port+'/json')).json();
+              const ws=new WebSocket(pages.find(p=>p.type==='page').webSocketDebuggerUrl);
+              ws.onopen=()=>ws.send(JSON.stringify({id:1,method,params:JSON.parse(params)}));
+              ws.onmessage=e=>{
+                const {id,result}=JSON.parse(e.data);
+                if(id!==1)return;
+                console.log(JSON.stringify(result.success??result.cookies.find(c=>c.name==='garden')?.value??null));
+                process.exit(0);
+              };
+              setTimeout(()=>process.exit(1),10000);
+              """
+              return json.loads(must("node","--input-type=module","-e",code,PORT,method,json.dumps(params)))
+          def check():
+              stored=json.loads(page("window.desktopBridge.getConnectionCatalog()"))
+              for k in ("targets","profiles","credentials"):
+                  assert catalog[k][0] in stored[k],k
+              assert cookie()=="pear"
+              say("Saved connection, credential and persistent cookie read")
           with desktop(old,base,OLD):
-              address=origin()
-              token=must(base/"bin/t3","auth","session","issue","--label","fixture","--token-only").strip().splitlines()[-1]
-              say("before, test session",session())
-              assert page("localStorage.setItem('test-restart','fruit'); localStorage.getItem('test-restart')")=="fruit"
+              assert page("window.desktopBridge.setConnectionCatalog("+json.dumps(json.dumps(catalog))+")")
+              assert cookie("pear")
+              check()
               time.sleep(3)
           schema,rows,texts=threads(source)
           assert schema==133 and first.is_dir() and len(rows)>=2 and texts
-          with desktop(new,base,version):
-              say("same address",address==origin(),"same test session",session())
-              assert page("localStorage.getItem('test-restart')")=="fruit"
-              say("original browser value is visible")
-          head,after,messages=threads(source)
-          say("migration",head,"threads unchanged",rows==after,"texts unchanged",texts==messages)
-          assert head==185 and rows==after and texts==messages
+          saved=json.loads((source/"connection-catalog.json").read_text())
+          assert saved["encryptedCatalog"] and "fruit" not in json.dumps(saved)
+          keys=set(identities())-set(before)
+          say("New Keychain account names with matching Safe Storage service",sorted(keys))
+          for path in (base,first):
+              must("ditto",path,work/path.name)
+          try:
+              with desktop(new,base,version):
+                  check()
+                  assert cookie("plum") and cookie()=="plum"
+              head,after,messages=threads(source)
+              assert head==185 and rows==after and texts==messages
+              assert not list(source.glob("*undecryptable*"))
+              say("Additional Keychain names",sorted(set(identities())-set(before)-keys))
+          finally:
+              for path in (base,first):
+                  path.rename(work/("converted-"+path.name))
+                  must("ditto",work/path.name,path)
+              assert threads(source)==(schema,rows,texts)
+              with desktop(old,base,OLD):
+                  check()
+              assert threads(source)==(schema,rows,texts)
+              say("Cold return confirmed")
+          assert len(keys)==1 and set(identities())-set(before)==keys
           PY
