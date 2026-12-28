@@ -37,12 +37,13 @@ jobs:
           await Effect.runPromise(runMigrations().pipe(Effect.provide(SQLite.layer({filename:"empty.sqlite"}))));
           JS
           python3 -IuB ../../seed.py
-          python3 -I <<'PY'
-          import hashlib, json, sqlite3
-          db = sqlite3.connect("file:empty.sqlite?mode=ro", uri=True)
-          rows = list(db.execute("SELECT type,name,sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY name,type"))
-          print("schema", hashlib.sha256(json.dumps(rows).encode()).hexdigest())
-          for kind, name, sql in rows:
-              if kind == "table":
-                  print(name, *(r[1] for r in db.execute(f'PRAGMA table_info("{name}")')))
-          PY
+  isolation:
+    if: github.repository == 'Coriou/txcode'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: tx
+      - run: python3 -IOB tx/check/offline.py
