@@ -22,7 +22,7 @@ repo = Path(os.environ["GITHUB_WORKSPACE"])
 server = repo / "apps/server"
 project = root / "example"
 tree = project / "work"
-tree.mkdir(parents=True)
+project.mkdir()
 src, dst, control = [root / n for n in ("original", "exported", "control")]
 P, DB = tool.P, tool.DB
 now = datetime.now(timezone.utc)
@@ -81,8 +81,8 @@ def seed():
             if run:
                 live = tid == "recover"
                 record = dict(id=run, threadId=tid, ordinal=1, providerInstanceId="codex",
-                    modelSelection=model, providerThreadId="native" if live else None,
-                    userMessageId=msg["id"], rootNodeId=None, activeAttemptId=None,
+                    modelSelection=model, providerThreadId="native" if live else "pending",
+                    userMessageId=msg["id"], rootNodeId="node" if live else "next", activeAttemptId="attempt" if live else "next-attempt",
                     status="running" if live else "queued", requestedAt=stamp,
                     startedAt=stamp if live else None, completedAt=None, checkpointId=None,
                     contextHandoffId=None, queuePosition=None if live else 1)
@@ -104,9 +104,39 @@ def seed():
             nativeThreadRef=dict(driver="codex",nativeId="sample",strength="strong"),
             nativeConversationHeadRef=None,status="active",firstRunOrdinal=1,lastRunOrdinal=1,
             handoffIds=[],forkedFrom=None,createdAt=stamp,updatedAt=stamp))
+        add(P+"provider_threads", provider_thread_id="pending",thread_id="queue",status="not_loaded",
+            provider="codex",driver="codex",provider_instance_id="codex",updated_at=stamp,
+            payload_json=dict(**provider,id="pending",appThreadId="queue",ownerNodeId=None,
+            providerSessionId=None,nativeThreadRef=None,nativeConversationHeadRef=None,
+            status="not_loaded",firstRunOrdinal=1,lastRunOrdinal=1,handoffIds=[],forkedFrom=None,
+            createdAt=stamp,updatedAt=stamp))
+        add(P+"run_attempts", attempt_id="next-attempt", thread_id="queue", run_id="run-queue",
+            attempt_ordinal=1, root_node_id="next", provider="codex", provider_instance_id="codex",
+            provider_thread_id="pending", status="pending",
+            payload_json=dict(id="next-attempt",runId="run-queue",attemptOrdinal=1,rootNodeId="next",
+                providerInstanceId="codex",providerThreadId="pending",providerTurnId=None,
+                reason="initial",status="pending",startedAt=None,completedAt=None))
+        add(P+"nodes",node_id="next",thread_id="queue",run_id="run-queue",root_node_id="next",
+            kind="root_turn",status="pending",provider_thread_id="pending",
+            payload_json=dict(id="next",threadId="queue",runId="run-queue",parentNodeId=None,
+                rootNodeId="next",kind="root_turn",status="pending",countsForRun=True,
+                providerThreadId="pending",providerTurnId=None,nativeItemRef=None,runtimeRequestId=None,
+                checkpointScopeId=None,startedAt=None,completedAt=None))
+        add(P+"run_attempts", attempt_id="attempt", thread_id="recover", run_id="run-recover",
+            attempt_ordinal=1, root_node_id="node", provider="codex", provider_instance_id="codex",
+            provider_thread_id="native", provider_turn_id="turn", status="running",
+            payload_json=dict(id="attempt",runId="run-recover",attemptOrdinal=1,rootNodeId="node",
+                providerInstanceId="codex",providerThreadId="native",providerTurnId="turn",
+                reason="initial",status="running",startedAt=stamp,completedAt=None))
+        add(P+"nodes",node_id="node",thread_id="recover",run_id="run-recover",root_node_id="node",
+            kind="root_turn",status="running",provider_thread_id="native",provider_turn_id="turn",
+            started_at=stamp,payload_json=dict(id="node",threadId="recover",runId="run-recover",
+                parentNodeId=None,rootNodeId="node",kind="root_turn",status="running",countsForRun=True,
+                providerThreadId="native",providerTurnId="turn",nativeItemRef=None,runtimeRequestId=None,
+                checkpointScopeId=None,startedAt=stamp,completedAt=None))
         add(P+"provider_turns", provider_turn_id="turn",thread_id="recover",provider_thread_id="native",
-            node_id="node",ordinal=1,status="running",started_at=stamp,payload_json=dict(id="turn",
-            providerThreadId="native",nodeId="node",runAttemptId=None,nativeTurnRef=None,ordinal=1,
+            node_id="node",run_attempt_id="attempt",ordinal=1,status="running",started_at=stamp,payload_json=dict(id="turn",
+            providerThreadId="native",nodeId="node",runAttemptId="attempt",nativeTurnRef=None,ordinal=1,
             status="running",startedAt=stamp,completedAt=None))
         add(P+"subagents", subagent_id="task", thread_id="main", parent_node_id="node",
             provider="codex",driver="codex",provider_instance_id="codex",child_thread_id="child",
@@ -121,7 +151,7 @@ def seed():
                 webhook_token="fixture-token" if not due else None, webhook_secret="fixture-secret" if not due else None)
         add("peer_environment_links",environment_id="peer",secret_name="fixture-name",label="peer",
             urls_json=["http://127.0.0.1:1"],access="read",linked_at=stamp,expires_at=iso(now+timedelta(days=1)))
-        add("orchestration_v2_effect_outbox",effect_id="cleanup",command_id="cmd",thread_id="main",
+        add("orchestration_v2_effect_outbox",effect_id="cleanup",command_id="cmd",thread_id="child",
             effect_type="terminal.cleanup",payload_json=dict(type="terminal.cleanup"),status="pending",
             attempt_count=0,available_at=old,created_at=old,updated_at=old)
 
@@ -224,6 +254,10 @@ def negative():
 
 
 def run():
+    subprocess.run(["git","init","-q",project],check=True)
+    subprocess.run(["git","-C",project,"-c","user.name=Fixture","-c","user.email=test@example.invalid",
+                    "commit","-qm","seed","--allow-empty"],check=True)
+    subprocess.run(["git","-C",project,"worktree","add","-q","--detach",tree],check=True)
     seed()
     negative()
     (root/"sandbox").mkdir()
