@@ -1,4 +1,4 @@
-name: Native Intel desktop on macOS 26
+name: Intel desktop under translation on macOS 15
 on:
   push:
     branches: [tx/light-copy]
@@ -9,7 +9,7 @@ env:
 jobs:
   build:
     if: github.repository == 'Coriou/txcode'
-    runs-on: macos-26-intel
+    runs-on: macos-15
     timeout-minutes: 90
     steps:
       - name: Fetch the exact revision
@@ -29,6 +29,8 @@ jobs:
       - run: node tx/rename.mjs .
       - name: Build the unsigned Intel package without an update address
         run: |
+          # macOS 15 machines default to Xcode 16, which lacks the macOS 26 speech types.
+          export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
           export TMPDIR="$(cd "$TMPDIR" && pwd -P)" T3CODE_DESKTOP_SIGNED=false T3CODE_DESKTOP_UPDATE_REPOSITORY=
           unset GITHUB_REPOSITORY
           vp run dist:desktop:dmg:x64 --build-version "$VERSION" --output-dir "$RUNNER_TEMP/out"
@@ -44,4 +46,29 @@ jobs:
           compression-level: 0
           if-no-files-found: error
       - name: Check both application identities, histories, browsers and launchers
-        run: python3 -IuB tx/check/package.py "$RUNNER_TEMP/out/Tx-Code-Light-$VERSION-x64.dmg" "$VERSION"
+        run: |
+          sw_vers; uname -m
+          # P_TRANSLATED in sys/proc.h. Try it on one native and one translated process first.
+          translated() { (( 0x$(ps -o flags= -p "$1" | tr -d ' ') & 0x20000 )); }
+          /bin/sleep 5 & native=$!
+          arch -x86_64 /bin/sleep 5 & intel=$!
+          sleep 1
+          if translated "$native"; then echo "native sleep reads as translated"; exit 1; fi
+          translated "$intel"
+          seen="$RUNNER_TEMP/apps.txt"; : > "$seen"
+          while :; do
+            ps -axo flags=,comm= | grep -E '/Tx Code( Light)?\.app/Contents/MacOS/' >> "$seen" || true
+            sleep 1
+          done & watcher=$!
+          python3 -IuB tx/check/package.py "$RUNNER_TEMP/out/Tx-Code-Light-$VERSION-x64.dmg" "$VERSION"
+          kill "$watcher"
+          python3 -I - "$seen" <<'EOF'
+          import collections, sys
+          apps = collections.defaultdict(list)
+          for line in open(sys.argv[1]):
+              flags, path = line.split(None, 1)
+              apps[path.split("/")[-4]].append(bool(int(flags, 16) & 0x20000))
+          for name in ("Tx Code.app", "Tx Code Light.app"):
+              print(name, len(apps[name]), "sightings, all translated:", all(apps[name]))
+              assert apps[name] and all(apps[name])
+          EOF
