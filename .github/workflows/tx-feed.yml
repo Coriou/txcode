@@ -30,7 +30,7 @@ jobs:
       - name: Run with synthetic homes and loopback only
         run: |
           sudo unshare --net bash -ec 'ip link set lo up
-            exec setpriv --reuid="$1" --regid="$2" --init-groups env PATH="$3" GITHUB_ACTIONS=true python3 -u tx/check/feed.py' _ "$(id -u)" "$(id -g)" "$PATH"
+            exec sudo -u "$1" env PATH="$2" GITHUB_ACTIONS=true python3 -u tx/check/feed.py' _ "$(id -un)" "$PATH"
       - name: Check the handler
         if: always()
         run: vp test run apps/server/src/usage/UsageFeed.test.ts
