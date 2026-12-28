@@ -1,4 +1,4 @@
-name: Cross-build the Intel desktop
+name: Native Intel desktop on macOS 26
 on:
   push:
     branches: [tx/light-copy]
@@ -9,7 +9,7 @@ env:
 jobs:
   build:
     if: github.repository == 'Coriou/txcode'
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 90
     steps:
       - name: Fetch the exact revision
