@@ -28,15 +28,15 @@ export function protectedDatabase(file) {
 export function guardHome(input) {
   const base = NodePath.resolve(input.replace(/^~(?=[/\\])/, () => NodeOS.homedir()));
   if (
-    protectedFile(base, [".t3", ".txcode"]) ||
+    protectedFile(base, [".t3", ".txcode-light"]) ||
     ["userdata", "dev"].some(
       (part) =>
-        protectedFile(NodePath.join(base, part), [".t3", ".txcode"]) ||
-        protectedSet(NodePath.join(base, part, "statev2.sqlite"), [".t3", ".txcode"]),
+        protectedFile(NodePath.join(base, part), [".t3", ".txcode-light"]) ||
+        protectedSet(NodePath.join(base, part, "statev2.sqlite"), [".t3", ".txcode-light"]),
     )
   ) {
     console.error(
-      "Refusing to use another app’s data. Choose a separate folder for Tx Code Light.",
+      "Refusing to use another app’s data. Choose a separate folder for Tx Code.",
     );
     process.exit(78);
   }
@@ -84,18 +84,17 @@ export function prepareDesktop(platform, home) {
   if (platform !== "darwin") return;
   process.env.HOME = home;
   delete process.env.APPIMAGE;
-  const base = NodePath.join(home, ".txcode-light");
+  const base = NodePath.join(home, ".txcode");
   const support = NodePath.join(home, "Library", "Application Support");
-  const profile = NodePath.join(support, "txcode-light-v2");
+  const profile = NodePath.join(support, "txcode-v2");
   if (
     [
       base,
       NodePath.join(base, "userdata"),
       profile,
-      NodePath.join(support, "txcode-light"),
-      NodePath.join(support, "Tx Code Light (Legacy)"),
-    ].some((path) => inspect(path)?.isSymbolicLink()) ||
-    resolve(NodePath.join(support, "txcode-v2")) === resolve(profile)
+      NodePath.join(support, "txcode"),
+      NodePath.join(support, "Tx Code (Legacy)"),
+    ].some((path) => inspect(path)?.isSymbolicLink())
   ) {
     console.error("Refusing to open a linked desktop profile.");
     process.exit(78);

@@ -110,7 +110,7 @@ NodeTest.test("renames an untouched copy", () => {
   NodeAssert.equal(status, 0, stderr);
   NodeAssert.match(
     NodeFS.readFileSync(NodePath.join(copy, "apps/server/src/os-jank.ts"), "utf8"),
-    /"\.txcode-light"/,
+    /"\.txcode"/,
   );
 });
 
@@ -142,16 +142,16 @@ NodeTest.test("a packaged desktop ignores shell overrides and refuses linked pat
       },
     ).status;
   NodeAssert.equal(start(), 0);
-  const profile = NodePath.join(support, "txcode-light-v2");
-  for (const link of [NodePath.join(home, ".txcode-light"), profile]) {
+  const profile = NodePath.join(support, "txcode-v2");
+  for (const link of [NodePath.join(home, ".txcode"), profile]) {
     NodeFS.symlinkSync(copy, link);
     NodeAssert.equal(start(), 78);
     NodeFS.unlinkSync(link);
   }
 });
 
-NodeTest.test("only a regular Light launcher in a private bin can be replaced", () => {
-  const marker = "Written by Tx Code Light: runs its bundled t3 CLI.";
+NodeTest.test("only a regular bundled launcher in a private bin can be replaced", () => {
+  const marker = "Written by T3 Code: runs the desktop app's bundled t3 CLI.";
   const bin = NodePath.join(copy, "bin");
   const file = NodePath.join(bin, "t3");
   const foreign = NodePath.join(copy, "foreign");
