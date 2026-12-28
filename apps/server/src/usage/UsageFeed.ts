@@ -233,7 +233,10 @@ export const retryBind = <A, E extends { readonly cause: unknown }, R>(
   bind.pipe(
     Effect.retry({
       while: ({ cause }) =>
-        typeof cause === "object" && cause !== null && "code" in cause && cause.code === "EADDRINUSE",
+        typeof cause === "object" &&
+        cause !== null &&
+        "code" in cause &&
+        cause.code === "EADDRINUSE",
       schedule: Schedule.spaced("1 second"),
       times: 60,
     }),
