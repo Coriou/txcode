@@ -2,7 +2,11 @@ name: Synthetic history capacity
 on:
   push:
     branches: [tx/light-copy]
-    paths: [.github/workflows/tx-size.yml, tx/check/size.py, tx/check/seed.py, tx/check/verify.py, tx/check/extract.py]
+    paths:
+      - tx/check/size.py
+      - tx/check/seed.py
+      - tx/check/verify.py
+      - tx/check/extract.py
 permissions: {}
 jobs:
   schema:

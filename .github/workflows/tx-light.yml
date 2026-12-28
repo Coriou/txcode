@@ -108,7 +108,7 @@ jobs:
 
   build:
     if: github.repository == 'Coriou/txcode'
-    runs-on: macos-26-intel
+    runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
       - *source

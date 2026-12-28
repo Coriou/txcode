@@ -35,7 +35,9 @@ export function guardHome(input) {
         protectedSet(NodePath.join(base, part, "statev2.sqlite"), [".t3", ".txcode"]),
     )
   ) {
-    console.error("Refusing to use another app’s data. Choose a separate folder for Tx Code Light.");
+    console.error(
+      "Refusing to use another app’s data. Choose a separate folder for Tx Code Light.",
+    );
     process.exit(78);
   }
   return base;
