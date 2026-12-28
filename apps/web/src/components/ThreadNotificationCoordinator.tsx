@@ -22,6 +22,7 @@ import {
   ShieldQuestionIcon,
 } from "lucide-react";
 
+import { systemAlert } from "../tx/alerts";
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { resolveThreadOpenRoute } from "../lib/sideChatPane";
 import { isWindowsPlatform } from "../lib/utils";
@@ -257,7 +258,7 @@ export function startThreadNotifications(
 
   const present = (
     environmentId: EnvironmentId,
-    state: NotificationState,
+    state: NotificationState & { toastOnly?: boolean },
     kind: ThreadNotificationKind,
     m: MessageResolver,
   ) => {
@@ -289,14 +290,36 @@ export function startThreadNotifications(
               : status === "request"
                 ? m(msg("Guest request"))
                 : m(msg("Input needed"));
-    if (hasNotificationSound(mode)) {
+    const ref = { environmentId, threadId: thread.id };
+    const alert = state.toastOnly
+      ? "hide"
+      : systemAlert(
+          kind,
+          status,
+          isOnScreen(environmentId, thread) && !isThreadPoppedOut(ref),
+          mode,
+          isThreadPopoutFocused(ref),
+        );
+    const fallback = () => {
+      const current = watched.get(environmentId)?.previous.get(thread.id);
+      if (!current || current.thread.archivedAt !== null) return;
+      if (
+        kind === "completion"
+          ? current.settled &&
+            current.completedAt === state.completedAt &&
+            current.thread.latestRun?.runId === thread.latestRun?.runId
+          : current.attention !== null && current.attention === state.attention
+      )
+        present(environmentId, { ...current, toastOnly: true }, kind, m);
+    };
+    if (!state.toastOnly && hasNotificationSound(mode)) {
       void playNotificationSound(kind, () =>
         hasNotificationSound(getClientSettings().notificationMode),
       );
     }
     const threadRef = { environmentId, threadId: thread.id };
     // A thread watched in its own focused window needs no toast or OS notification.
-    if (isThreadPopoutFocused(threadRef)) return;
+    if (alert !== "show" && isThreadPopoutFocused(threadRef)) return;
     const openThread = () =>
       void router.navigate({
         to: "/$environmentId/$threadId",
@@ -304,6 +327,7 @@ export function startThreadNotifications(
       });
     if (
       inAppNotificationsEnabled &&
+      alert !== "show" &&
       document.visibilityState === "visible" &&
       document.hasFocus() &&
       // The main window has only a placeholder for a popped-out thread.
@@ -344,7 +368,8 @@ export function startThreadNotifications(
     }
     if (
       !hasDesktopNotifications(mode) ||
-      (document.visibilityState === "visible" && document.hasFocus()) ||
+      alert === "hide" ||
+      (alert !== "show" && document.visibilityState === "visible" && document.hasFocus()) ||
       typeof Notification === "undefined" ||
       Notification.permission !== "granted"
     )
@@ -369,8 +394,13 @@ export function startThreadNotifications(
         void window.desktopBridge?.revealWindow().catch(() => undefined);
         openThread();
       });
+      notification.addEventListener("error", () => {
+        if (pending.get(tag)?.notification !== notification) return;
+        forgetNotification(tag, notification);
+        fallback();
+      });
     } catch {
-      // Some browsers expose Notification but reject desktop presentation.
+      fallback();
     }
   };
 

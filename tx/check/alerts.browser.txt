@@ -1,0 +1,193 @@
+
+// Run in the coordinator's own harness, in the runner's throwaway copy.
+it("falls back to the in-app alert if the system notification throws", async () => {
+  await using app = setup();
+  using _preferences = stubGlobal("txAlerts", { get: () => ({ notificationFocusRule: "always" }) });
+  const create = vi.fn();
+  using _notification = stubGlobal("Notification", class extends TestNotification {
+    constructor(title: string, options: NotificationOptions) {
+      super(title, options);
+      create();
+      throw new Error("System notifications unavailable");
+    }
+  });
+  focused = true;
+  state.inApp = true;
+  app.start();
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(state.toast).toHaveBeenCalledOnce();
+});
+
+import { useThreadPopoutStore } from "../threadPopoutStore";
+
+it("delivers an approval for a focused popout on Always", async () => {
+  await using app = setup();
+  const read = vi.fn(() => ({ notificationFocusRule: "always" }));
+  using _preferences = stubGlobal("txAlerts", { get: read });
+  const window = { document: { hasFocus: () => true } };
+  useThreadPopoutStore.setState({popouts: [{ key: "one:thread", window } as never]});
+  try {
+    app.start();
+    state.shells.set("one", shell({ hasPendingApprovals: true }));
+    await vi.waitFor(() => expect(read).toHaveBeenCalled());
+    expect(TestNotification.sent).toHaveLength(1);
+  } finally {
+    useThreadPopoutStore.setState({popouts: []});
+  }
+});
+
+it("does not toast a replaced request after late delivery failure", async () => {
+  await using app = setup();
+  using _preferences = stubGlobal("txAlerts", { get: () => ({ notificationFocusRule: "always" }) });
+  focused = true;
+  state.inApp = true;
+  app.start();
+  for (const id of ["one", "two"]) {
+    state.shells.set("one", shell({ hasPendingApprovals: true, pendingRequestId: id }));
+  }
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+  expect(TestNotification.sent[0]!.close).toHaveBeenCalledOnce();
+  expect(state.toast).not.toHaveBeenCalled();
+  TestNotification.sent[0]!.dispatchEvent(new Event("error"));
+  expect(state.toast).not.toHaveBeenCalled();
+});
+
+it("removes a failed notification from the badge when showing the fallback", async () => {
+  await using app = setup();
+  using _preferences = stubGlobal("txAlerts", { get: () => ({ notificationFocusRule: "always" }) });
+  focused = true;
+  state.inApp = true;
+  app.start();
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  TestNotification.sent[0]!.dispatchEvent(new Event("error"));
+  expect(state.toast).toHaveBeenCalledOnce();
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+});
+
+it("checks current preferences before a delayed fallback", async () => {
+  await using app = setup();
+  using _preferences = stubGlobal("txAlerts", { get: () => ({ notificationFocusRule: "always" }) });
+  focused = true;
+  state.inApp = true;
+  app.start();
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  state.inApp = false;
+  TestNotification.sent[0]!.dispatchEvent(new Event("error"));
+  expect(state.toast).not.toHaveBeenCalled();
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+});
+
+it("Recheck a resolved approval if delivery fails after a reply elsewhere", async () => {
+  await using app = setup();
+  using _preferences = stubGlobal("txAlerts", { get: () => ({ notificationFocusRule: "always" }) });
+  focused = true;
+  state.inApp = true;
+  app.start();
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  state.shells.set("one", shell({hasPendingApprovals: false}));
+  TestNotification.sent[0]!.dispatchEvent(new Event("error"));
+  TestNotification.sent[0]!.dispatchEvent(new Event("error"));
+  console.log("Resolved approval", state.toast.mock.calls.map(([item]) => item.title),
+    "system attempts", TestNotification.sent.length);
+  expect(state.toast).not.toHaveBeenCalled();
+});
+
+it("Recheck fallback when the new request already has a toast", async () => {
+  await using app = setup();
+  using _preferences = stubGlobal("txAlerts", { get: () => ({
+    notificationFocusRule: "always", notifyOnUserInputRequested: false
+  }) });
+  focused = true;
+  state.inApp = true;
+  app.start();
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  state.shells.set("one", shell({ hasPendingUserInput: true, pendingRequestId: "question" }));
+  await vi.waitFor(() => expect(state.toast).toHaveBeenCalledOnce());
+  TestNotification.sent[0]!.dispatchEvent(new Event("error"));
+  console.log("Question followed by failed old approval", state.toast.mock.calls.map(([item]) => item.title));
+  expect(state.toast).toHaveBeenCalledOnce();
+  expect(TestNotification.sent).toHaveLength(1);
+});
+
+it("ignores a failed completion banner after another run starts", async () => {
+  await using app = setup();
+  using _preferences = stubGlobal("txAlerts", { get: () => ({ notificationFocusRule: "always" }) });
+  focused = true;
+  state.inApp = true;
+  app.start();
+  state.shells.set("one", shell({latestTurn: {
+    turnId: "turn", state: "completed", completedAt: "2026-09-13T07:05:00.000Z"
+  }}));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  state.shells.set("one", shell({latestTurn: {turnId:"next", state:"running", completedAt:null}}));
+  TestNotification.sent[0]!.dispatchEvent(new Event("error"));
+  expect(state.toast).not.toHaveBeenCalled();
+});
+
+for (const version of [undefined, 1]) {
+  it("imports approval settings once, version " + version, async () => {
+    const { currentChoices, saveChoice } = await import("../tx/alerts");
+    const { readBrowserClientSettings: read, writeBrowserClientSettings: write } = await import("../clientPersistenceStorage");
+    const key = "t3code:client-settings:v1";
+    const copy = "txcode:before-alerts:v1";
+    const alerts = "txcode:alerts:v1";
+    const old = JSON.stringify({notificationMode:"off", notificationPreferencesVersion:version,
+      notifyOnApprovalRequested:true, notifyOnFailure:false});
+    localStorage.removeItem(copy);
+    localStorage.removeItem(alerts);
+    localStorage.setItem(key, old);
+    try {
+      const settings = read()!;
+      write(settings);
+      expect(read()?.notificationMode).toBe(version ? "off" : "notifications");
+      expect(localStorage.getItem(copy)).toBe(old);
+      expect(currentChoices().kinds.approval).toBe(true);
+      expect(currentChoices().kinds.failed).toBe(false);
+      write({...settings, notificationMode:"off"});
+      for (const raw of ["{", null]) {
+        if (raw) localStorage.setItem(alerts, raw);
+        else localStorage.removeItem(alerts);
+        expect(read()?.notificationMode).toBe("off");
+        expect(currentChoices().focus).toBe("unfocused");
+        expect(currentChoices().problem).toBe(copy);
+        write({...settings, notificationMode:"off"});
+        await saveChoice("approval", false);
+        expect(currentChoices().kinds.approval).toBe(false);
+        expect(currentChoices().problem).toBeNull();
+        expect(localStorage.getItem(copy)).toBe(old);
+      }
+    } finally {
+      for (const name of [key, copy, alerts]) localStorage.removeItem(name);
+    }
+  });
+}
+
+it("still saves both settings when an old alert is malformed", async () => {
+  const { currentChoices, saveChoice } = await import("../tx/alerts");
+  const { createLocalApi } = await import("../localApi");
+  const { getClientSettings, setClientSettings } = createLocalApi().persistence;
+  const key = "t3code:client-settings:v1";
+  const copy = "txcode:before-alerts:v1";
+  const alerts = "txcode:alerts:v1";
+  const old = '{"notifyOnFailure":"false","wordWrap":false}';
+  localStorage.removeItem(copy);
+  localStorage.removeItem(alerts);
+  localStorage.setItem(key, old);
+  try {
+    const [settings] = await Promise.all([getClientSettings(), getClientSettings()]);
+    expect(settings?.wordWrap).toBe(false);
+    expect(currentChoices().problem).toBe(copy);
+    await setClientSettings({...settings!, wordWrap:true});
+    await saveChoice("failed", false);
+    expect((await getClientSettings())?.wordWrap).toBe(true);
+    expect(currentChoices().kinds.failed).toBe(false);
+    expect(localStorage.getItem(copy)).toBe(old);
+  } finally {
+    for (const name of [key, copy, alerts]) localStorage.removeItem(name);
+  }
+});
