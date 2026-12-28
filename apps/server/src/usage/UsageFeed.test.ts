@@ -171,9 +171,11 @@ const setup = Effect.fn(function* (
     );
 });
 
-it.effect("refuses callers without a tailnet identity or a tailnet host", () =>
+it.effect("refuses cross-site requests and callers without a tailnet identity or host", () =>
   Effect.gen(function* () {
     const get = yield* setup(() => Effect.die("a refused request must not read usage"));
+    assert.equal((yield* get({ ...SERVED, origin: "https://other.example.org" })).status, 403);
+    assert.equal((yield* get({ ...SERVED, "sec-fetch-site": "cross-site" })).status, 403);
     const { host, ...identityOnly } = SERVED;
     assert.equal((yield* get({ host })).status, 403);
     assert.equal((yield* get({ host, "tailscale-user-login": " " })).status, 403);

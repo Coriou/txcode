@@ -191,7 +191,10 @@ export const make = Effect.gen(function* () {
     const { headers, method } = yield* HttpServerRequest.HttpServerRequest;
     // Tailscale Serve replaces this header with the signed-in user, and sends none for tagged devices
     // or Funnel. The Host check keeps a web page on this machine from rebinding its name to loopback.
+    // A native widget sends no Origin. Cross-site GETs can omit it but carry Fetch Metadata.
     if (
+      headers.origin !== undefined ||
+      headers["sec-fetch-site"] === "cross-site" ||
       !headers["tailscale-user-login"]?.trim() ||
       !/\.ts\.net\.?(:\d+)?$/i.test(headers.host ?? "")
     ) {
