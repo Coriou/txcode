@@ -1,5 +1,3 @@
-Tx Code Light
-
 Oh My Pi
 Select Supervised before sending the first message. Full access runs commands
 and writes files without asking, even with always-ask.
@@ -21,11 +19,3 @@ Run node tx/rename.mjs . only in a disposable checkout with the scripts
 dependencies installed. The database guards apply to the renamed copy only.
 Never point the upstream developer commands at either real home. The stock
 installer scripts and npm launcher are separate from the desktop package.
-
-Isolated Intel trial
-The app uses ~/.txcode-light, including its bin/t3 launcher, and the
-txcode-light-v2 browser profile. Leave T3CODE_HOME unset. Do not install
-the command into a shared location. Use one version at a time. This build
-does not register the original URL schemes. Sign-in callbacks that require
-the original app may fail. Do not point either version at the other profile.
-The capacity test uses generated rows and cannot transfer an actual profile.
