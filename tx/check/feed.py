@@ -52,7 +52,7 @@ for line in sys.stdin:
     if method == 'account/rateLimits/read':
         time.sleep(6 if mode=='slow' else 0.2)
         window = dict(usedPercent=int(mode) if mode.isdigit() else 70,
-                      windowDurationMins=300, resetsAt=int(time.time())+7200)
+                      windowDurationMins=10080, resetsAt=int(time.time())+172800)
         reply['result'] = dict(rateLimits=dict(primary=window, planType='pro'))
         if mode=='fail':
             reply = dict(id=call['id'], error=dict(code=-32000, message='unavailable'))
@@ -60,7 +60,7 @@ for line in sys.stdin:
 """
 
 
-def seed(home, base, count):
+def seed(home, base, count, pair):
     data = base / "userdata"
     data.mkdir(parents=True)
     instances = {}
@@ -70,6 +70,15 @@ def seed(home, base, count):
         exe.chmod(0o755)
         instances[driver] = dict(driver=driver, usageAccess="allowed", enabled=True,
                                  config=dict(binaryPath=str(exe), homePath=str(home / ("." + name))))
+    if pair:
+        # Distinct instance names and limits over the same transcript directory.
+        second = home / "second"
+        second.write_text(peer.replace("sample@example.org", "other@example.org")
+                          .replace("int(mode)", "int(mode)+10"))
+        second.chmod(0o755)
+        instances["codex"]["displayName"] = "One"
+        instances["second"] = dict(driver="codex", displayName="Two", enabled=True,
+            usageAccess="allowed", config=dict(binaryPath=str(second), homePath=str(home/".codex")))
     (data / "settings.json").write_text(json.dumps(dict(providerInstances=instances,
         enableProviderUpdateChecks=False, providerHealthRefreshInterval=0)))
     (home / "mode").write_text("20")
@@ -85,10 +94,12 @@ def seed(home, base, count):
         when = (stamp - datetime.timedelta(days=i % 85)).isoformat()
         header = [dict(type="session_meta", payload=dict(id=f"session-{i}")),
                   dict(type="turn_context", payload=dict(model="gpt-6-astra"))]
-        usage = dict(type="event_msg", timestamp=when, payload=dict(type="token_count",
-                     info=dict(last_token_usage=dict(input_tokens=0, output_tokens=i+1))))
+        # Repeated legacy last_token_usage snapshots represent one event, not 40 new calls.
+        records = [dict(type="token_usage_record", timestamp=when, payload=dict(
+            response_id=f"reply-{i}-{j}", usage=dict(input_tokens=0, output_tokens=i+1)))
+            for j in range(40)]
         path = folder / f"{i}.jsonl"
-        path.write_text("".join(json.dumps(row)+"\n" for row in header) + (json.dumps(usage)+"\n")*40)
+        path.write_text("".join(json.dumps(row)+"\n" for row in header + records))
         if i == 0:
             shutil.copyfile(path, archive / "duplicate.jsonl")
         (claude / f"{i}.jsonl").write_text("".join(json.dumps(dict(type="assistant",
@@ -98,7 +109,7 @@ def seed(home, base, count):
     print("history", count*2+1, "files", sum(f.stat().st_size for f in home.rglob("*.jsonl")), "bytes")
 
 
-def request(fields=headers, method="GET", path="/", port=3770):
+def request(fields=headers, method="GET", path="/usage.json", port=3770):
     with contextlib.closing(http.client.HTTPConnection("127.0.0.1", port, timeout=16)) as conn:
         conn.request(method, path, headers=fields)
         response = conn.getresponse()
@@ -123,11 +134,11 @@ def probes(home):
 
 
 @contextlib.contextmanager
-def serve(active=True, count=4, busy=False):
+def serve(active=True, count=4, busy=False, pair=False):
     with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
         home = Path(tmp)
         base = home / (".txcode-light" if active else "scratch")
-        seed(home, base, count)
+        seed(home, base, count, pair)
         args = [node, bundle, "serve", "--host", "127.0.0.1", "--port", "4557", "--no-browser"]
         if not active:
             args += ["--base-dir", base]
@@ -153,7 +164,8 @@ def serve(active=True, count=4, busy=False):
                     if probes(home):
                         break
                     time.sleep(.1)
-                time.sleep(2)
+                # Provider discovery still waits for the optional model catalog after the first probe.
+                time.sleep(8)
                 print("startup probes", len(probes(home)), "calls", sorted(set(
                     row.split()[1] for row in (home/"calls").read_text().splitlines())))
                 yield home, server
@@ -195,9 +207,11 @@ def burst(n, home, mode):
         results = [json.loads(conn.getresponse().read()) for conn in clients]
     calls = probes(home)[before:]
     different = len({json.dumps([r["limits"], r["days"]], sort_keys=True) for r in results})
+    live = {pid for pid, _, _ in probes(home) if Path(f"/proc/{pid}").exists()}
+    print("live peers", len(live))
     print("clients", n, "seconds", round(time.monotonic()-start, 3), "distinct", different,
           "probes", len(calls), "helpers", len(set(c[0] for c in calls)), limit(results[0]), tokens(results[0]))
-    check(f"coalesced {n}", different == len(calls) == 1)
+    check(f"coalesced {n}", different == len(calls) == 1 and len(live) <= 1)
     check(f"fresh {n}", [p for _, p in limit(results[0])] == [100-int(mode)])
     return results[0]
 
@@ -216,7 +230,10 @@ def measure(server, label, action=None):
             time.sleep(.025)
             samples.append(sample())
         if job:
-            print("scan tokens", tokens(job.result()))
+            result = tokens(job.result())
+            print("scan tokens", result)
+            if "warm" in label:
+                check("full history", result == dict(codex=20020000, claude=520000))
     print(label, "s/start MiB/peak MiB/end MiB/CPU s", *(round(x, 2) for x in
           (time.monotonic()-start, samples[0][0], max(s[0] for s in samples),
            samples[-1][0], samples[-1][1]-samples[0][1])))
@@ -227,6 +244,7 @@ for active in (False, True, True, False, False, True):
         kind = "on" if active else "off"
         measure(server, kind+" idle")
         measure(server, kind+" interval", read if active else None)
+        measure(server, kind+" warm", read if active else None)
 
 for mode in ("fail", "out", "slow"):
     with serve() as (home, server):
@@ -236,8 +254,20 @@ for mode in ("fail", "out", "slow"):
         elapsed = time.monotonic()-start
         time.sleep(2)
         again = read()
+        calls = [line.split()[1] for line in (home/"calls").read_text().splitlines()
+                 if line.split()[2] == mode]
+        check(mode+" executed", "account/read" in calls and
+              ("account/rateLimits/read" in calls) == (mode != "out"))
         print(mode, "seconds", round(elapsed, 2), "generated", first["generatedAt"],
               "limits", limit(first), "next", limit(again), "probes", len(probes(home)))
+
+with serve(pair=True) as (home, server):
+    body = read()
+    accounts = {a["name"]: a["remainingPercent"] for pool in body["limits"] if pool["provider"] == "codex"
+                for w in pool["windows"] if w["kind"] == "weekly" for a in w["byAccount"]}
+    print("weekly", accounts, tokens(body))
+    check("two accounts and shared history", accounts == {"One": 80, "Two": 70}
+          and tokens(body) == dict(codex=400, claude=2080))
 
 with serve(busy=True) as (home, server):
     first = burst(10, home, "35")
@@ -255,10 +285,14 @@ with serve(busy=True) as (home, server):
         check(key, status == expected and not body)
     moved = home / ".codex/sessions/2.jsonl"
     with moved.open("a") as out:
-        out.write(moved.read_text().splitlines()[-1]+"\n")
+        final = json.loads(moved.read_text().splitlines()[-1])
+        final["payload"]["response_id"] = "reply-final"
+        out.write(json.dumps(final)+"\n")
     moved.rename(home / ".codex/archived_sessions/2.jsonl")
     (home/"mode").write_text("60")
-    print("cached before expiry", limit(read()), tokens(read()))
+    cached = read()
+    print("cached before expiry", limit(cached), tokens(cached))
+    check("cache", limit(cached) == limit(first) and tokens(cached) == tokens(first))
     time.sleep(302)
     second = burst(50, home, "60")
     check("moved", tokens(second) == dict(codex=403, claude=2080))
