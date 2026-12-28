@@ -31,10 +31,13 @@ with closing(sqlite3.connect(db)) as c:
     assert head()==133
     q("update scheduled_tasks set enabled=0,next_run_at=null")
     assert len(rows("scheduled_tasks"))==5
-    for i in range(4):
+    for i,key in enumerate(("off","once","fixed","interval")):
         root=work/f"folder{i}"
         root.mkdir()
-        q("insert into task_folders values (?,?,?,?,?,?,?,?,?)",(str(root),str(root),pid,str(project),str(project),str(root),0,"[]",now))
+        repos=[dict(repositoryPath=str(other),worktreePath=str(root/"garden"),name="garden")]
+        q("insert into task_folders values (?,?,?,?,?,?,?,?,?)",(str(root),str(root),pid,str(project),str(work),str(root/"fruit"),1,compact(repos),now))
+        q("update scheduled_tasks set workspace_strategy_json=? where task_id=?",
+          (compact(dict(type="existing_worktree",worktreePath=str(root/"fruit"))),key))
     insert("workflow_runs",dict(run_id="garden",workflow="fruit",version=1,engine_tag="fruit",idempotency_key="a",title="Fruit",status="completed",started_at=now,updated_at=now,ended_at=now))
     insert("workflow_steps",dict(run_id="garden",name="pear",kind="agent",status="completed",thread_id=t,started_at=now,ended_at=now))
     q(f"update {T} set deleted_at=?,payload_json=json_set(payload_json,'$.deletedAt',?) where thread_id=?",(past,past,dead))
@@ -64,6 +67,12 @@ with closing(sqlite3.connect(db)) as c:
         q(f"update {M} set message_id=?,payload_json=? where message_id=?",(mid,payload(msg,id=mid,**change),msg["message_id"]))
         if kind=="queued": change.update(inputIntent="queued_turn",status="pending")
         q(f"update {I} set status=?,payload_json=? where turn_item_id=?",(change.get("status",item["status"]),payload(item,messageId=mid,**change),item["turn_item_id"]))
+        if kind=="handoff":
+            target=json.loads(r["payload_json"])["providerThreadId"]
+            handoff=dict(id="handoff",threadId=thread,targetRunId=rid,fromProviderThreadIds=[],toProviderThreadId=target,
+                coveredRunOrdinals={"from":1,"to":1},strategy="manual_context",status="ready",summaryMessageId=None,
+                summaryText="garden",createdByProviderInstanceId=None,createdAt=now,updatedAt=now)
+            q(f"insert into {P}context_handoffs values(?,?,?,?,?,?,?,?)",("handoff",thread,rid,target,"manual_context","ready",now,compact(handoff)))
         extra=dict(contextHandoffId="handoff") if kind=="handoff" else {}
         q(f"update {R} set payload_json=? where run_id=?",(payload(r,userMessageId=mid,**extra),rid))
     msg=one(f"select * from {M} where thread_id=? and role='assistant'",t)
@@ -92,7 +101,7 @@ with closing(sqlite3.connect(db)) as c:
         flags[key]=int(k<5)
     c.commit()
     baseline={}
-    for table in (T,R,I,M,E,"scheduled_tasks","task_folders","workflow_steps","workflow_runs","orchestration_v2_turn_item_positions",P+"nodes",P+"run_attempts",P+"provider_threads",P+"provider_sessions",P+"checkpoints","projection_projects"):
+    for table in (T,R,I,M,E,"scheduled_tasks","task_folders","workflow_steps","workflow_runs","orchestration_v2_turn_item_positions",P+"nodes",P+"context_handoffs",P+"run_attempts",P+"provider_threads",P+"provider_sessions",P+"checkpoints","projection_projects"):
         cols=",".join(x[1] for x in q("pragma table_info("+table+")") if x[1] not in ("search_text","inline_work_output"))
         baseline[table]=(cols,rows(table,cols))
     backup(work/"original")
@@ -127,7 +136,7 @@ def compare():
     assert set(rows("scheduled_tasks","gate_script,send_mode,last_run_queued,created_from_json"))=={(None,"queue",0,None)}
     assert rows("task_folders","base_branch")==[(None,)]*4 and rows("workflow_steps","message_id")==[(None,)]
     assert dict(rows(R,"run_id,model_anchor"))==anchors
-    assert dict(rows(E,"effect_id,deleted_thread_cleanup","effect_id like 'effect%'"))==flags
+    assert dict(rows(E,"effect_id,deleted_thread_cleanup","effect_id glob 'effect[0-7]'"))==flags
     assert dict(rows(I,"turn_item_id,inline_work_output","turn_item_id in ('apple1002','apple1003')"))=={"apple1002":1,"apple1003":0}
     assert rows(M,"search_text,cjk_bigrams","message_id='orchard1001'")==[(None,None)]
     def hits(index,term):
