@@ -102,7 +102,7 @@ def prepare(reply,hold=False):
 prepare("start")
 ids={}
 with serve(old,"seed"):
-    ask("auth","session","issue","--token-only","--label","invented")
+    token=ask("auth","session","issue","--token-only","--label","invented").splitlines()[-1]
     ask("project","add",project,"--track",other)
     for name in ("pinned","child","archive","interrupted","retry","active"):
         hold=name=="active"
@@ -112,6 +112,23 @@ with serve(old,"seed"):
         print(name,result.get("status"))
         ids[name]=result["threadId"]
         if hold:
+            origin=json.loads((data/"server-runtime.json").read_text())["origin"]
+            with closing(sqlite3.connect(db)) as c:
+                pid,=c.execute("select project_id from projection_projects where workspace_root=?",(str(project),)).fetchone()
+            edits=[dict(tag="orchestration.dispatchCommand",payload=dict(type="thread."+action,threadId=ids[name],
+                   commandId=str(uuid.uuid4()))) for action,name in [("pin","pinned"),("settle","child"),("archive","archive")]]
+            for key,thread in [("off","child"),("once","pinned"),("interval","interrupted"),("fixed","retry"),("overdue","retry")]:
+                schedule=dict(type="interval",everyMs=3600000)
+                if key=="fixed": schedule=dict(type="fixed_time",timeOfDay=time.strftime("%H:%M",time.gmtime(time.time()+3000)))
+                if key in ("once","overdue"): schedule=dict(type="once",runAt=time.strftime("%Y-%m-%dT%H:%M:%S.000Z",time.gmtime(time.time()+7200)))
+                edits.append(dict(tag="scheduledTasks.upsert",payload=dict(id=key,title=key,prompt="inspect "+key,
+                    enabled=key!="off",schedule=schedule,projectId=pid,threadId=ids[thread],threadMode="continue",
+                    workspaceStrategy=dict(type="root"),modelSelection=dict(instanceId="codex",model="gpt-5.4"),
+                    runtimeMode="full-access",interactionMode="default")))
+            results=json.loads(subprocess.run(["node",repo/"tx/check/rpc.mjs",origin],env=env,capture_output=True,text=True,
+                input=json.dumps(dict(token=token,calls=edits)),timeout=60,check=True).stdout)
+            print("mutations",[r["_tag"] for r in results])
+            assert all(r["_tag"]=="Success" for r in results),[i for i,r in enumerate(results) if r["_tag"]!="Success"]
             wait(lambda: calls.read_text().count('"turn/start"')>=len(ids))
             print("send",json.loads(ask("thread","send",ids[name],"later","--json"))["delivery"])
             with closing(sqlite3.connect(db)) as c,closing(sqlite3.connect(work/"busy")) as busy:
@@ -133,23 +150,15 @@ def stamp(delta):
 
 # Controlled offline states on genuine CLI-written threads.
 past,due,later=stamp(-7200),stamp(-900),stamp(7200)
-attachment=f"{ids['pinned']}-{uuid.uuid4()}-txt"
+attachment=f"{ids['pinned'].replace(':','-')}-{uuid.uuid4()}-txt"
 asset=data/"attachments"/(attachment+".txt")
 asset.parent.mkdir(exist_ok=True)
 asset.write_bytes(b"sample")
 att=dict(type="file",id=attachment,mimeType="text/plain",name="sample.txt",sizeBytes=6)
 with closing(sqlite3.connect(db)) as c,c:
     q=c.execute
-    pid,=q("select project_id from projection_projects where workspace_root=?",(str(project),)).fetchone()
-    for name in ("pinned","child","archive"):
-        tid=ids[name]
-        obj=json.loads(q(f"select payload_json from {P}threads where thread_id=?",(tid,)).fetchone()[0])
-        if name=="pinned": obj["pinnedAt"]=past
-        if name=="archive": obj["archivedAt"]=past
-        if name=="child":
-            obj["settledAt"]=past
-            obj["lineage"]=dict(relationshipToParent="subagent",parentThreadId=ids["pinned"],rootThreadId=ids["pinned"])
-        q(f"update {P}threads set archived_at=?,payload_json=? where thread_id=?",(obj.get("archivedAt"),json.dumps(obj),tid))
+    q(f"""update {P}threads set payload_json=json_set(payload_json,'$.lineage',json(?)) where thread_id=?""",
+        (json.dumps(dict(relationshipToParent="subagent",parentThreadId=ids["pinned"],rootThreadId=ids["pinned"])),ids["child"]))
     for table in ("messages","turn_items"):
         where="role='user'" if table=="messages" else "type='user_message'"
         q(f"update {P}{table} set payload_json=json_set(payload_json,'$.attachments',json(?)) where thread_id=? and {where}",
@@ -157,21 +166,28 @@ with closing(sqlite3.connect(db)) as c,c:
     for table in ("runs","run_attempts","provider_turns"):
         q(f"update {P}{table} set status='interrupted',payload_json=json_set(payload_json,'$.status','interrupted') where thread_id=?",
           (ids["interrupted"],))
-    for table in ("provider_sessions","provider_threads"):
-        q(f"""update {P}{table} set driver='claudeAgent',provider='claudeAgent',provider_instance_id='claudeAgent',
-          payload_json=replace(payload_json,'"codex"','"claudeAgent"') where thread_id=?""",(ids["archive"],))
+    sid=str(uuid.uuid4())
+    tid=ids["archive"]
+    q(f"""insert into {P}provider_sessions(provider_session_id,thread_id,provider,status,updated_at,payload_json,driver,provider_instance_id)
+        select ?,?,'claudeAgent','stopped',updated_at,json_set(payload_json,'$.driver','claudeAgent','$.providerInstanceId','claudeAgent',
+        '$.status','stopped','$.id',?),'claudeAgent','claudeAgent' from {P}provider_sessions limit 1""",(sid,tid,sid))
+    q(f"delete from {P}provider_session_bindings where thread_id=?",(tid,))
+    q(f"insert into {P}provider_session_bindings values (?,?)",(sid,tid))
+    q(f"""update {P}provider_threads set driver='claudeAgent',provider='claudeAgent',provider_instance_id='claudeAgent',
+        provider_session_id=?,payload_json=json_set(replace(payload_json,'"codex"','"claudeAgent"'),'$.providerSessionId',?)
+        where thread_id=?""",(sid,sid,tid))
     q("""update orchestration_v2_effect_outbox set status='pending',completed_at=null,last_error='fixture retry',
           available_at=?,lease_owner=null,lease_expires_at=null where effect_id=(select effect_id from
           orchestration_v2_effect_outbox where thread_id=? order by created_at desc limit 1)""",(later,ids["retry"]))
     assert q("select changes()").fetchone()==(1,)
-    for name,enabled,when,thread in [("off",0,None,"child"),("once",1,later,"pinned"),
-                                     ("interval",1,later,"interrupted"),("overdue",1,due,"pinned")]:
-        schedule=dict(type="once",runAt=when) if name in ("once","overdue") else dict(type="interval",everyMs=3600000)
-        q("""insert into scheduled_tasks(task_id,title,prompt,enabled,schedule_json,project_id,thread_id,workspace_strategy_json,
-          model_selection_json,runtime_mode,interaction_mode,created_by,creation_source,created_at,updated_at,last_run_status,
-          run_count,thread_mode,next_run_at) values (?,?,?,?,?,?,?, ?,?,'full-access','default','user','server',?,?,'never',0,'continue',?)""",
-          (name,name,"inspect "+name,enabled,json.dumps(schedule),pid,ids[thread],json.dumps(dict(type="root")),
-           json.dumps(dict(instanceId="codex",model="gpt-5.4")),past,past,when))
+    q("""update scheduled_tasks set created_at=?,updated_at=?,next_run_at=?,schedule_json=json_set(schedule_json,'$.runAt',?)
+        where task_id='overdue'""",(past,past,due,due))
+    q("""update scheduled_tasks set created_at=?,updated_at=?,last_run_at=?,last_run_status='succeeded',run_count=1,next_run_at=?
+        where task_id='interval'""",(past,stamp(-600),stamp(-600),stamp(3000)))
+    q("""update scheduled_tasks set created_at=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ',next_run_at,'-1 day'),
+        last_run_at=strftime('%Y-%m-%dT%H:%M:%fZ',next_run_at,'-1 day'),last_run_status='succeeded',run_count=1
+        where task_id='fixed'""",(stamp(-90000),))
+    assert q("select count(*) from scheduled_tasks").fetchone()==(5,)
     print("history",q("select max(migration_id) from effect_sql_migrations").fetchone())
 
 def snapshot():
@@ -242,6 +258,7 @@ def trial(root,label):
             time.sleep(14)
     now=snapshot()
     with closing(sqlite3.connect(db)) as c:
+        print("failed tasks",list(c.execute("select task_id,substr(last_run_error,1,160) from scheduled_tasks where last_run_status='failed'")))
         print("integrity ok, migration",c.execute("select max(migration_id) from effect_sql_migrations").fetchone()[0])
     names={v:k for k,v in ids.items()}
     native={v[0]["nativeId"]:names.get(owners.get(k),"?") for k,v in baseline["native"].items() if v[0]}
@@ -255,6 +272,7 @@ def trial(root,label):
         print(key,"before after missing changed",len(rows),len(new),len(rows.keys()-new.keys()),len(changed))
         if key in ("threads","settings","messages","native","sessions"):
             for k in changed: print("changed",names.get(k,"item"),key,[i for i,(a,b) in enumerate(zip(rows[k],new[k])) if a!=b] if isinstance(rows[k],list) else "value")
+    print("setting keys",sorted(now["settings"]),"continuation",now["settings"].get("continueThreadsAfterServerUpdate",True))
     print("runs",[(names.get(t,"new"),s) for t,s in now["runs"].values()])
     print("retry state",[now["retry"].get(k) for k,v in baseline["retry"].items() if v[2]=="fixture retry"])
     print("tasks",[(k,v[:4]) for k,v in now["tasks"].items()])
@@ -264,7 +282,23 @@ def restore():
         shutil.rmtree(data)
         shutil.copytree(saved,data)
     assert snapshot()==baseline
+print("initial settings",sorted(baseline["settings"]))
 print("before",[(k,v[:4]) for k,v in baseline["tasks"].items()])
 control=trial(old,"control")
 restore()
 updated=trial(repo,"update")
+
+# Compare a clean return first. Try the wrong file last, in isolation.
+converted=work/"converted"
+data.rename(converted)
+with meter("restore clean"):
+    shutil.copytree(saved,data)
+assert baseline==snapshot()
+back=trial(old,"restored")
+print("same recovery",[(k,back[k]==control[k]) for k in ("threads","settings","projects","attachment","tasks","checkpoints")])
+data.rename(work/"returned")
+converted.rename(data)
+try:
+    wrong=trial(old,"wrong file")
+except Exception as error:
+    print("wrong file",type(error).__name__)
