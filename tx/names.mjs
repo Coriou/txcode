@@ -16,6 +16,10 @@ export const change = [
   { file: `${desktop}/app/DesktopCliShim.ts`, find: "Written by T3 Code: runs the desktop app's bundled t3 CLI.", count: 1, put: "Written by Tx Code Light: runs its bundled t3 CLI.", why: "Neither app owns the other launcher" },
   { file: `${desktop}/app/DesktopCliShim.ts`, find: 'import * as Cause', count: 1, put: 'import { ownsLauncher } from "../../../../tx/protect.mjs";\nimport * as Cause', why: "Inspect the destination before reading it" },
   { file: `${desktop}/app/DesktopCliShim.ts`, find: 'const existing = yield* fs.readFileString(shimPath).pipe(Effect.option);', count: 1, put: 'if (!ownsLauncher(shimPath, MARKER)) return Option.none<string>();\n    const existing = yield* fs.readFileString(shimPath).pipe(Effect.option);', why: "Skip linked or foreign launchers" },
+  // Each app prunes idle entries of this cache, so a shared one would lose the other app's.
+  ...[`${desktop}/compileCache.ts`, `${server}/cliCompileCache.ts`].map((file) => ({
+    file, find: '"t3code", "compile-cache"', count: 1, put: '"txcode-light", "compile-cache"', why: "Separate compile cache",
+  })),
   // Check the effective home after option precedence, before deriving any paths.
   ...[[desktop + "/app/DesktopStatePaths.ts", "import * as Option", "../../../../"], [server + "/os-jank.ts", "import * as HostProcess", "../../../"], [server + "/serviceLauncher.ts", "import * as NodeChildProcess", "../../../"]].map(([file, find, root]) => ({
     file, find, count: 1, put: `import { guardHome } from "${root}tx/protect.mjs";\n${find}`, why: "Guard the selected data folder"
