@@ -23,8 +23,8 @@ def files(base):
     return result
 
 
-def output(*args):
-    return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL, timeout=30)
+def output(*args, timeout=30):
+    return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL, timeout=timeout)
 
 
 def processes(app, roots):
@@ -61,7 +61,7 @@ def snapshot(work, schemes):
     except subprocess.SubprocessError:
         pass
     try:
-        items = output("sfltool", "dumpbtm")
+        items = output("sfltool", "dumpbtm", timeout=5)
         ids = set(re.findall(r"^\s*Identifier:\s*(.+)$", items, re.M))
         if ids:
             result["login items"] = ids
@@ -74,10 +74,14 @@ def snapshot(work, schemes):
             p.name: (p.stat().st_size, p.stat().st_mtime_ns)
             for p in keychain.parent.glob(keychain.name+"*") if p.exists()
         }
+    # Query existence only. Never request an item, its attributes, or user interaction.
     try:
         answers = output(work/"handlers", *(s+"://example.org" for s in schemes), work/"sample.html")
-        for key, path in zip([*schemes, "html"], answers.splitlines(), strict=True):
+        *paths, storage = answers.splitlines()
+        for key, path in zip([*schemes, "html"], paths, strict=True):
             result["handler "+key] = path
+        if storage in ("present", "absent"):
+            result["Light Safe Storage"] = storage
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
     return result
@@ -85,10 +89,12 @@ def snapshot(work, schemes):
 
 def compare(before, after, schemes, say):
     failed = []
-    for key in ["LaunchAgents", "launchd", "login items", "login Keychain metadata",
+    for key in ["LaunchAgents", "launchd", "login items", "login Keychain metadata", "Light Safe Storage",
                 *("handler "+s for s in [*schemes, "html"])]:
         if key not in before or key not in after:
             say(key, "NOT SEEN")
+        elif key == "Light Safe Storage":
+            say(key, "SAME" if before[key] == after[key] else "CHANGED", before[key], "to", after[key])
         elif before[key] == after[key]:
             say(key, "SAME")
         elif isinstance(before[key], set):
@@ -99,7 +105,8 @@ def compare(before, after, schemes, say):
             if related:
                 failed.append(key)
         else:
-            say(key, "CHANGED")
+            say(key, "CHANGED", "to Light" if key.startswith("handler ") and
+                after[key].endswith("/Tx Code Light.app") else "unattributed")
             if key != "login Keychain metadata":
                 failed.append(key)
     say("Keychain requests and native prompts NOT SEEN")

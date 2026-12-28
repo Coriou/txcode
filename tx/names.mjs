@@ -35,6 +35,10 @@ export const change = [
   { file: `${desktop}/app/DesktopLegacyLocalStorage.ts`, find: '["T3 Code (Alpha)", "t3code"]', count: 1, put: '["Tx Code Light (Legacy)", "txcode-light"]', why: "Older local storage it may import" },
 
   { file: `${desktop}/app/DesktopCliCommand.ts`, find: 'return DesktopCliCommand.of({ state, install, uninstall, addToPath, installOnFirstLaunch });', count: 1, put: 'const blocked = Effect.fail(fail("Use the bundled command at ~/.txcode-light/bin/t3.")); return DesktopCliCommand.of({ state, install: blocked, uninstall: blocked, addToPath: blocked, installOnFirstLaunch: Effect.void });', why: "Never take over a shared command or edit PATH" },
+  // The Clerk bridge registers the renderer scheme as the default macOS handler.
+  { file: `${desktop}/electron/ElectronProtocol.ts`, find: 'DESKTOP_PRODUCTION_SCHEME = "t3code"', count: 1, put: 'DESKTOP_PRODUCTION_SCHEME = "txcode-light"', why: "Leave the original app's link handler alone" },
+  { file: `${server}/httpCors.ts`, find: '"t3code://app"', count: 1, put: '"txcode-light://app"', why: "Match the packaged renderer origin" },
+  { file: "packages/shared/src/providerAuthReturnUrl.ts", find: '"t3code:"', count: 1, put: '"txcode-light:"', why: "Return to the same desktop origin" },
   // What macOS knows the app by.
   { file: packager, find: '    name: "t3code",\n    version: appVersion', count: 1, put: '    name: "txcode-light",\n    version: appVersion', why: "Separate Electron secure storage" },
   { file: packager, find: 'schemes: ["t3code", "t3code-dev"]', count: 2, put: 'schemes: ["txcode-light", "txcode-light-dev"]', why: "Leave existing URL handlers alone" },
@@ -102,7 +106,6 @@ export const change = [
 export const leave = [
   { file: "apps/web/src/cloud/dpop.ts", find: 'DPOP_DATABASE_NAME = "t3code:cloud-auth"', count: 1, why: "Sign-in database" },
   { file: "apps/web/src/cloud/dpop.ts", find: 'DPOP_KEY_ID = "relay-dpop-proof-key"', count: 1, why: "Sign-in key" },
-  { file: `${desktop}/electron/ElectronProtocol.ts`, find: 'DESKTOP_PRODUCTION_SCHEME = "t3code"', count: 1, why: "Page address: local storage belongs to it" },
   { file: `${desktop}/preview/BrowserSession.ts`, find: '"persist:t3code-preview-"', count: 1, why: "Browser tabs' cookies" },
   { file: "apps/web/src/clientPersistenceStorage.ts", find: '"t3code:client-settings:v1"', count: 1, why: "Settings saved in a browser" },
   { file: `${desktop}/app/DesktopConnectionCatalogStore.ts`, find: '"connection-catalog.json"', count: 1, why: "Saved connections" },

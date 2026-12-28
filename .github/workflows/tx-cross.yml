@@ -43,7 +43,7 @@ jobs:
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
-      - name: Check both application identities, histories, browsers and launchers
+      - name: Check empty starts, handlers, launchers and synthetic histories
         run: |
           test "$(uname -m)" = x86_64
           test "$(sysctl -in sysctl.proc_translated)" != 1

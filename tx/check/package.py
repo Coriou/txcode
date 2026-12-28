@@ -168,6 +168,7 @@ def empty_start(running, inherited, baseline):
     original = current()
     failed = []
     with desktop(new,light,version,empty=True,overrides=env) as roots:
+        assert page("location.protocol === 'txcode-light:'")
         assert second.is_dir() and page("localStorage.getItem('fixture')") is None
         assert "Written by Tx Code Light:" in (light/"bin/t3").read_text()
         assert "Written by T3 Code:" not in (light/"bin/t3").read_text()
@@ -208,7 +209,7 @@ def empty_start(running, inherited, baseline):
     say("original bundle and update caches", "SAME" if unchanged else "CHANGED")
     if not unchanged: failed.append("original update")
     failed.extend(compare(before, snapshot(work, handlers), handlers, say))
-    assert not failed, failed
+    observations.extend(failed)
     for directory in (light, second):
         directory.rename(work/(directory.name+f"-{running}-{inherited}"))
 
@@ -252,6 +253,7 @@ handlers = sorted({"http","https","t3code","t3code-dev"} |
                   {s for t in plist(old)["CFBundleURLTypes"] for s in t["CFBundleURLSchemes"]})
 (work/"sample.html").touch()
 must("swiftc", here/"handlers.swift", "-o", work/"handlers")
+observations = []
 for inherited in (False, True):
     empty_start(False, inherited, {})
 with desktop(old,base,OLD,port="9334"):
@@ -317,3 +319,4 @@ original = files(base),files(first)
 with desktop(new,light,version): assert page("localStorage.getItem('fixture')")=="candidate"
 assert original==(files(base),files(first))
 say("Both packaged apps reopened with independent local storage and unchanged idle directories")
+assert not observations, observations
