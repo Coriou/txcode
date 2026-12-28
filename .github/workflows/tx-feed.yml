@@ -1,0 +1,36 @@
+name: Loopback usage trial
+on:
+  push:
+    branches: [tx/feed-proof]
+permissions: {}
+jobs:
+  feed:
+    if: github.repository == 'Coriou/txcode'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      VITEST_MAX_WORKERS: "2"
+    steps:
+      - name: Fetch the test branch
+        run: |
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git sparse-checkout set --no-cone '/*' '!/.repos/' '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
+          git fetch -q --no-tags --filter=blob:none --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --frozen-lockfile
+          save-pnpm-store: "false"
+      - name: Build the renamed server
+        run: |
+          node tx/rename.mjs .
+          vp run --filter t3 build
+      - name: Run with synthetic homes and loopback only
+        run: |
+          sudo unshare --net bash -ec 'ip link set lo up
+            exec sudo -u "$1" env PATH="$2" GITHUB_ACTIONS=true python3 -u tx/check/feed.py' _ "$(id -un)" "$PATH"
+      - name: Check the handler
+        if: always()
+        run: vp test run apps/server/src/usage/UsageFeed.test.ts
