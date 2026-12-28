@@ -10,6 +10,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).parent))
 from boundary import check, digest, refuse, tool
@@ -158,9 +159,10 @@ def launch(home):
     env = dict(HOME=str(root/"sandbox"), PATH=f"{root}/bin:"+os.environ["PATH"],
                SHELL="/bin/bash", TERM="xterm", T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD="false",
                T3CODE_NO_BROWSER="true", CI="true", LANG="C.UTF-8")
+    output = tempfile.TemporaryFile()
     process = subprocess.Popen(["node", server/"src/bin.ts", "serve","--base-dir", home,
                                 "--port","41923","--host","127.0.0.1","--no-browser"],
-        cwd=root/"sandbox", env=env, start_new_session=True, stdout=subprocess.PIPE,
+        cwd=root/"sandbox", env=env, start_new_session=True, stdout=output,
         stderr=subprocess.STDOUT)
     try:
         for i in range(90):
@@ -177,19 +179,53 @@ def launch(home):
         if process.poll() is None:
             process.terminate()
         try:
-            log = process.communicate(timeout=20)[0]
+            process.wait(timeout=20)
+            output.seek(0)
+            log = output.read()
+            output.close()
         except subprocess.TimeoutExpired:
             os.killpg(process.pid, signal.SIGKILL)
             process.wait()
             raise
         for label in (b"ERR_MODULE_NOT_FOUND",b"Error",b"no such",b"Invalid",b"Failed",
-                      b"undecodable",b"SQLITE",b"Unknown",b"Cannot",b"Usage:"):
+                      b"undecodable",b"SQLITE",b"Unknown",b"Cannot",b"Usage:",b"settle script",b"running a settle",b"terminal",
+                      b"pty",b"recovery",b"restart-continuation",b"queue",b"schema",b"decode",
+                      b"invalid",b"ENOENT",b"permission",b"ProjectScript",b"spawn",b"shell",
+                      b"settle failed",b"Workspace",b"SQL error",b"not found",b"Unsupported"):
             if label in log:
                 print("diagnostic",label,log.count(label))
 
 
+def negative():
+    for sql, reason in [
+        ("CREATE TABLE extra(id)", "structure"),
+        ("ALTER TABLE scheduled_tasks ADD COLUMN extra TEXT", "structure"),
+        ("UPDATE effect_sql_migrations SET migration_id=900 WHERE migration_id=133", "migration"),
+        (f"UPDATE {P}messages SET payload_json=json_set(payload_json,'$.attachments[0].id','missing') WHERE thread_id='main'", "attachment"),
+    ]:
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            bad = Path(tmp)/"source"
+            shutil.copytree(src, bad)
+            with closing(sqlite3.connect(bad/"userdata"/DB)) as db, db:
+                db.execute(sql)
+            refuse(bad, Path(tmp)/"new", reason, tool.build)
+            check(not (Path(tmp)/"new").exists())
+    with closing(sqlite3.connect(":memory:", uri=True)) as db:
+        db.execute("ATTACH ? AS src", ((src/"userdata"/DB).as_uri()+"?mode=ro&immutable=1",))
+        tool.contract(db.execute)
+        db.execute("CREATE TRIGGER mismatch BEFORE INSERT ON projection_projects BEGIN SELECT RAISE(IGNORE); END")
+        try:
+            tool.transfer(db.execute, "projection_projects", dst, dict(copied={},excluded={}))
+        except tool.Refused as error:
+            check("Count" in str(error))
+        else:
+            raise RuntimeError("expected count mismatch")
+    print("extra table, extra column, version, missing asset and short insert refused")
+
+
 def run():
     seed()
+    negative()
     (root/"sandbox").mkdir()
     (root/"bin").mkdir()
     for exe, body in (("git",f'case "$PWD $*" in *{project}*) touch {root}/git-used;; esac\nexec /usr/bin/git "$@"'),
@@ -202,6 +238,11 @@ def run():
         db.execute(f"DELETE FROM {P}subagents")
         db.execute(f"DELETE FROM {P}provider_sessions WHERE thread_id='child'")
     launch(control)
+    with closing(sqlite3.connect(control/"userdata"/DB)) as db:
+        for table,field in [(P+"runs","status"), ("pending_settle_scripts","1"),
+                            ("orchestration_v2_effect_outbox","effect_type,status")]:
+            print(table,list(db.execute(f"SELECT {field},count(*) FROM {table} GROUP BY {field}")))
+        print("control scripts", db.execute("SELECT json_array_length(scripts_json) FROM projection_projects").fetchall())
     observed = marks(control)
     print("control", sorted(observed))
     for file in ("settled","provider","git-used"):
@@ -224,7 +265,7 @@ def run():
         effects = marks(dst)
         print("copy",i,sorted(effects))
         check(not effects and before==digest(src))
-    check({"settle","past","future","outbox","restart","queue"} <= observed)
+    check({"provider","git","settle","past","future","outbox","restart","queue"} <= observed)
 
 
 run()

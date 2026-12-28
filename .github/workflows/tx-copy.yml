@@ -44,7 +44,12 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: tx
-      - run: python3 -IOB tx/check/boundary.py
+      - run: |
+          full="$RUNNER_TEMP/limited"
+          mkdir "$full"
+          sudo mount -t tmpfs -o size=1m,mode=1777 tmpfs "$full"
+          trap 'sudo umount "$full"' EXIT
+          python3 -IOB tx/check/boundary.py "$full"
   history:
     needs: schema
     runs-on: ubuntu-24.04

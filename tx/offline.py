@@ -12,6 +12,7 @@ import sqlite3
 import stat
 import sys
 import tempfile
+import uuid
 
 DB = "statev2.sqlite"
 P = "orchestration_v2_projection_"
@@ -187,7 +188,8 @@ def transfer(q, name, target, report):
     elif name == P + "provider_threads":
         edits.update(provider_session_id="NULL", status="'idle'",
                      payload_json="""json_set(payload_json,'$.providerSessionId',NULL,
-                     '$.status','idle','$.pendingBackgroundTasks',json('[]'))""")
+                     '$.nativeThreadRef',NULL,'$.nativeConversationHeadRef',NULL,
+                     '$.handoffIds',json('[]'),'$.status','idle','$.pendingBackgroundTasks',json('[]'))""")
     elif name == P + "threads":
         edits.update(active_provider_thread_id="NULL", payload_json="""json_remove(
           json_replace(payload_json,'$.activeProviderThreadId',NULL,'$.worktreePath',NULL),
@@ -290,10 +292,13 @@ def build(state, files, stage, target, stamp=None):
     (out / "settings.json").write_text(json.dumps(dict(
         continueThreadsAfterServerUpdate=False, sidebarAutoSettleAfterDays=None,
         sidebarAutoSettleOnMerge=False, enableProviderUpdateChecks=False,
+        providerInstances={name: dict(driver=name, enabled=False) for name in (
+            "codex", "claudeAgent", "cursor", "grok", "opencode", "antigravity", "kiro",
+            "pi", "muse", "fx", "copilot",
+        )},
         backgroundCompactionEnabled=False, autoResumeLimitedThreads=False,
     )))
     identity = (state / "environment-id").read_text().strip()
-    import uuid
     require(str(uuid.UUID(identity)) == identity, "Unknown environment identity")
     (out / "environment-id").write_text(identity + "\n")
     receipt = stage / "inventory.json"

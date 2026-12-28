@@ -111,3 +111,23 @@ def breaks(root):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         breaks(Path(folder).resolve())
+    if len(sys.argv) > 1:
+        import errno
+
+        def fill(state, files, stage, target):
+            (stage / "building").write_bytes(b"x" * 2**21)
+
+        with tempfile.TemporaryDirectory(dir=sys.argv[1]) as folder:
+            root = Path(folder)
+            src, dst = root / "source", root / "target"
+            (src / "userdata").mkdir(parents=True)
+            (src / "userdata/server-owner.sqlite").touch()
+            before = digest(src)
+            try:
+                tool.export(src, dst, fill)
+            except OSError as error:
+                check(error.errno == errno.ENOSPC)
+            else:
+                raise RuntimeError("expected full filesystem")
+            check(before == digest(src) and not dst.exists())
+            print("full filesystem refused")
