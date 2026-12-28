@@ -1,6 +1,9 @@
 """Real server, disposable homes. Never print server output or connection details."""
 from contextlib import closing
 from datetime import datetime, timezone, timedelta
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
 import json
 import os
 from pathlib import Path
@@ -150,10 +153,40 @@ def seed():
                 last_run_status="never", run_count=0, thread_mode="new_thread",next_run_at=due,
                 webhook_token="fixture-token" if not due else None, webhook_secret="fixture-secret" if not due else None)
         add("peer_environment_links",environment_id="peer",secret_name="fixture-name",label="peer",
-            urls_json=["http://127.0.0.1:1"],access="read",linked_at=stamp,expires_at=iso(now+timedelta(days=1)))
+            urls_json=[peer_url],access="read-only",linked_at=stamp,expires_at=iso(now+timedelta(days=1)))
         add("orchestration_v2_effect_outbox",effect_id="cleanup",command_id="cmd",thread_id="child",
             effect_type="terminal.cleanup",payload_json=dict(type="terminal.cleanup"),status="pending",
             attempt_count=0,available_at=old,created_at=old,updated_at=old)
+
+
+class Peer(BaseHTTPRequestHandler):
+    def do_GET(self):
+        (root/"peer-contact").touch()
+        self.send_response(404)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+def webhook(home):
+    # Exercise the same inbound request and peer listing on both homes.
+    conn = HTTPConnection("127.0.0.1",41923,timeout=10)
+    try:
+        conn.request("POST","/api/hooks/hook/fixture-token",b"{}",{"Content-Type":"application/json"})
+        response = conn.getresponse()
+        print("local webhook",response.status)
+        check(response.status == (202 if home == control else 404))
+    finally:
+        conn.close()
+
+
+def list_peers(home, env):
+    done = subprocess.run(["node",server/"src/bin.ts","environment","list","--json","--base-dir",home],
+                          cwd=root/"sandbox",env=env,capture_output=True,timeout=30)
+    check(done.returncode == 0)
+    check((root/"peer-contact").exists() == (home == control))
+    print("local peer contacted", (root/"peer-contact").exists())
 
 
 def marks(home):
@@ -204,12 +237,13 @@ def launch(home):
             if process.poll() is not None:
                 break
             if (home/"userdata/server-runtime.json").exists():
+                webhook(home)
                 time.sleep(22)
-                if process.poll() is None:
-                    return
                 break
             time.sleep(1)
-        raise RuntimeError("server did not stay ready")
+        else:
+            raise RuntimeError("server did not become ready")
+        check(process.poll() is None)
     finally:
         if process.poll() is None:
             process.terminate()
@@ -229,6 +263,9 @@ def launch(home):
                       b"settle failed",b"Workspace",b"SQL error",b"not found",b"Unsupported"):
             if label in log:
                 print("diagnostic",label,log.count(label))
+
+
+    list_peers(home, env)
 
 
 def negative():
@@ -284,7 +321,7 @@ def run():
         print("control scripts", db.execute("SELECT json_array_length(scripts_json) FROM projection_projects").fetchall())
     observed = marks(control)
     print("control", sorted(observed))
-    for file in ("settled","provider","git-used"):
+    for file in ("settled","provider","git-used","peer-contact"):
         (root/file).unlink(missing_ok=True)
     before = digest(src)
     tool.export(src,dst,tool.build)
@@ -304,7 +341,15 @@ def run():
         effects = marks(dst)
         print("copy",i,sorted(effects))
         check(not effects and before==digest(src))
-    check({"provider","git","settle","past","future","outbox","restart","queue-held"} <= observed)
+    check({"provider","git","hook","settle","past","future","outbox","restart","queue-held"} <= observed)
 
 
-run()
+with HTTPServer(("127.0.0.1",0),Peer) as peer:
+    peer_url = f"http://127.0.0.1:{peer.server_port}"
+    worker = Thread(target=peer.serve_forever)
+    worker.start()
+    try:
+        run()
+    finally:
+        peer.shutdown()
+        worker.join()
