@@ -312,3 +312,28 @@ it.effect("answers within 8 seconds while one slow refresh goes on", () =>
     assert.deepEqual({ started, interrupted }, { started: 1, interrupted: 0 });
   }),
 );
+
+it.effect("retries a busy feed port and stops as soon as the bind succeeds", () =>
+  Effect.gen(function* () {
+    let calls = 0;
+    const bind = Effect.suspend(() =>
+      ++calls < 3 ? Effect.fail({ cause: { code: "EADDRINUSE" } }) : Effect.succeed("bound"),
+    );
+    const job = yield* Effect.forkChild(UsageFeed.retryBind(bind));
+    yield* TestClock.adjust("2 seconds");
+    assert.equal(yield* Fiber.join(job), "bound");
+    assert.equal(calls, 3);
+  }),
+);
+
+it.effect("does not retry unrelated bind errors", () =>
+  Effect.gen(function* () {
+    let calls = 0;
+    const bind = Effect.suspend(() => {
+      calls++;
+      return Effect.fail({ cause: { code: "EACCES" } });
+    });
+    yield* Effect.flip(UsageFeed.retryBind(bind));
+    assert.equal(calls, 1);
+  }),
+);

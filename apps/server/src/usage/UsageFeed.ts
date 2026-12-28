@@ -22,6 +22,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -225,6 +226,19 @@ export const make = Effect.gen(function* () {
   });
 });
 
+// Another program can still hold the port while the app starts: keep trying for a minute.
+export const retryBind = <A, E extends { readonly cause: unknown }, R>(
+  bind: Effect.Effect<A, E, R>,
+) =>
+  bind.pipe(
+    Effect.retry({
+      while: ({ cause }) =>
+        typeof cause === "object" && cause !== null && "code" in cause && cause.code === "EADDRINUSE",
+      schedule: Schedule.spaced("1 second"),
+      times: 60,
+    }),
+  );
+
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
@@ -238,7 +252,7 @@ export const layer = Layer.effectDiscard(
           host: "127.0.0.1",
           port: USAGE_FEED_PORT,
           gracefulShutdownTimeout: 0,
-        });
+        }).pipe(retryBind);
         yield* server.serve(Effect.interruptible(handler));
       }).pipe(
         // Request spans would record the caller's login.
