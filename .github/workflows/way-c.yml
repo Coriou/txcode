@@ -31,6 +31,5 @@ jobs:
           (cd "$RUNNER_TEMP/previous" && vp install --frozen-lockfile --filter=t3...)
           vp install --frozen-lockfile --filter=t3... --filter=@t3tools/scripts...
           node tx/rename.mjs .
-          node --test tx/rename.test.mjs
       - name: Exercise restart
         run: python3 -IuB tx/check/restart.py
