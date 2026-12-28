@@ -1,0 +1,48 @@
+name: Offline copy checks
+on:
+  push:
+    branches: [tx/copy-tool]
+permissions: {}
+jobs:
+  schema:
+    if: github.repository == 'Coriou/txcode'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      ddl: ${{ steps.seed.outputs.ddl }}
+    steps:
+      - name: Fetch the old server
+        run: |
+          git init -q
+          git sparse-checkout set --no-cone '/*' '!/.repos/' '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch -q --no-tags --filter=blob:none --depth=1 origin 8715a6cf24bb16b0591fb441408149e5384db8fb
+          git checkout -q --detach FETCH_HEAD
+      - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+      - run: vp install --frozen-lockfile --filter=t3...
+      - name: Apply the original migrations to an empty file
+        id: seed
+        run: |
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/tx/check/seed.py" -o seed.py
+          sed -i s:tx/light-copy:tx/copy-tool: seed.py
+          cd apps/server
+          node --input-type=module <<'JS'
+          import * as SQLite from "@t3tools/shared/nodeSqliteClient";
+          import * as Effect from "effect/Effect";
+          import { runMigrations } from "./src/persistence/Migrations.ts";
+          await Effect.runPromise(runMigrations().pipe(Effect.provide(SQLite.layer({filename:"empty.sqlite"}))));
+          JS
+          python3 -IuB ../../seed.py
+          python3 -I <<'PY'
+          import hashlib, json, sqlite3
+          db = sqlite3.connect("file:empty.sqlite?mode=ro", uri=True)
+          rows = list(db.execute("SELECT type,name,sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY name,type"))
+          print("schema", hashlib.sha256(json.dumps(rows).encode()).hexdigest())
+          for kind, name, sql in rows:
+              if kind == "table":
+                  print(name, *(r[1] for r in db.execute(f'PRAGMA table_info("{name}")')))
+          PY
