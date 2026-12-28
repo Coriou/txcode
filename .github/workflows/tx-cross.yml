@@ -44,4 +44,7 @@ jobs:
           compression-level: 0
           if-no-files-found: error
       - name: Check both application identities, histories, browsers and launchers
-        run: python3 -IuB tx/check/package.py "$RUNNER_TEMP/out/Tx-Code-Light-$VERSION-x64.dmg" "$VERSION"
+        run: |
+          test "$(uname -m)" = x86_64
+          test "$(sysctl -in sysctl.proc_translated)" != 1
+          python3 -IuB tx/check/package.py "$RUNNER_TEMP/out/Tx-Code-Light-$VERSION-x64.dmg" "$VERSION"

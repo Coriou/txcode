@@ -6,6 +6,8 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTest from "node:test";
 
+import { ownsLauncher } from "./protect.mjs";
+
 const repo = NodePath.join(import.meta.dirname, "..");
 const copy = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "tx-rename-"));
 const git = (...args) =>
@@ -110,4 +112,63 @@ NodeTest.test("renames an untouched copy", () => {
     NodeFS.readFileSync(NodePath.join(copy, "apps/server/src/os-jank.ts"), "utf8"),
     /"\.txcode-light"/,
   );
+});
+
+NodeTest.test("a packaged desktop ignores shell overrides and refuses linked paths", () => {
+  const home = NodePath.join(copy, "home");
+  const support = NodePath.join(home, "Library", "Application Support");
+  NodeFS.mkdirSync(support, { recursive: true });
+  const start = () =>
+    NodeChildProcess.spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import { prepareDesktop } from "./tx/protect.mjs";
+         prepareDesktop("darwin", process.argv[1]);
+         const { HOME, VITE_DEV_SERVER_URL, T3CODE_HOME, T3CODE_DESKTOP_USER_DATA_DIR } = process.env;
+         if (HOME !== process.argv[1] || VITE_DEV_SERVER_URL || T3CODE_HOME || T3CODE_DESKTOP_USER_DATA_DIR)
+           process.exit(1);`,
+        home,
+      ],
+      {
+        cwd: repo,
+        env: {
+          HOME: copy,
+          VITE_DEV_SERVER_URL: "invalid",
+          T3CODE_HOME: NodePath.join(home, ".txcode"),
+          T3CODE_DESKTOP_USER_DATA_DIR: NodePath.join(support, "txcode-v2"),
+        },
+      },
+    ).status;
+  NodeAssert.equal(start(), 0);
+  const profile = NodePath.join(support, "txcode-light-v2");
+  for (const link of [NodePath.join(home, ".txcode-light"), profile]) {
+    NodeFS.symlinkSync(copy, link);
+    NodeAssert.equal(start(), 78);
+    NodeFS.unlinkSync(link);
+  }
+});
+
+NodeTest.test("only a regular Light launcher in a private bin can be replaced", () => {
+  const marker = "Written by Tx Code Light: runs its bundled t3 CLI.";
+  const bin = NodePath.join(copy, "bin");
+  const file = NodePath.join(bin, "t3");
+  const foreign = NodePath.join(copy, "foreign");
+  NodeFS.mkdirSync(foreign);
+  NodeFS.symlinkSync(foreign, bin);
+  NodeAssert.equal(ownsLauncher(file, marker), false);
+  NodeFS.unlinkSync(bin);
+  NodeFS.mkdirSync(bin);
+  NodeAssert.equal(ownsLauncher(file, marker), true);
+  NodeFS.writeFileSync(file, `#!/bin/sh\n# Written by T3 Code\n# ${marker}\n`);
+  NodeAssert.equal(ownsLauncher(file, marker), false);
+  NodeFS.writeFileSync(file, `#!/bin/sh\n# ${marker}\n`);
+  NodeAssert.equal(ownsLauncher(file, marker), true);
+  const alias = NodePath.join(foreign, "t3");
+  NodeFS.linkSync(file, alias);
+  NodeAssert.equal(ownsLauncher(file, marker), false);
+  NodeFS.unlinkSync(file);
+  NodeFS.symlinkSync(alias, file);
+  NodeAssert.equal(ownsLauncher(file, marker), false);
 });

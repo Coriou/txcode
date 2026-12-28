@@ -70,7 +70,7 @@ function protectedFile(file, names) {
 
 const inspect = (path) => NodeFS.lstatSync(path, { throwIfNoEntry: false });
 
-export function prepareDesktop() {
+export function prepareDesktop(platform, home) {
   for (const key of [
     "VITE_DEV_SERVER_URL",
     "T3CODE_DESKTOP_USER_DATA_DIR",
@@ -81,8 +81,7 @@ export function prepareDesktop() {
     "T3CODE_DEV_REMOTE_T3_SERVER_ENTRY_PATH",
   ])
     delete process.env[key];
-  if (process.platform !== "darwin") return;
-  const home = NodeOS.userInfo().homedir;
+  if (platform !== "darwin") return;
   process.env.HOME = home;
   delete process.env.APPIMAGE;
   const base = NodePath.join(home, ".txcode-light");

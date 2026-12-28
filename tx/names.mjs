@@ -12,7 +12,7 @@ const sqlite = "apps/server/scripts/t3-sqlite-state.ts";
 
 // prettier-ignore
 export const change = [
-  { file: `${desktop}/main.ts`, find: 'if (process.argv.includes("--version")) {', count: 1, put: 'import { prepareDesktop } from "../../../tx/protect.mjs";\nif (Electron.app.isPackaged) prepareDesktop();\nif (process.argv.includes("--version")) {', why: "Pin the home before configuration, profile locking and cache cleanup" },
+  { file: `${desktop}/main.ts`, find: 'if (process.argv.includes("--version")) {', count: 1, put: 'import { prepareDesktop } from "../../../tx/protect.mjs";\nif (Electron.app.isPackaged) prepareDesktop(Effect.runSync(HostProcess.Platform), NodeOS.userInfo().homedir);\nif (process.argv.includes("--version")) {', why: "Pin the home before configuration, profile locking and cache cleanup" },
   { file: `${desktop}/app/DesktopCliShim.ts`, find: "Written by T3 Code: runs the desktop app's bundled t3 CLI.", count: 1, put: "Written by Tx Code Light: runs its bundled t3 CLI.", why: "Neither app owns the other launcher" },
   { file: `${desktop}/app/DesktopCliShim.ts`, find: 'import * as Cause', count: 1, put: 'import { ownsLauncher } from "../../../../tx/protect.mjs";\nimport * as Cause', why: "Inspect the destination before reading it" },
   { file: `${desktop}/app/DesktopCliShim.ts`, find: 'const existing = yield* fs.readFileString(shimPath).pipe(Effect.option);', count: 1, put: 'if (!ownsLauncher(shimPath, MARKER)) return Option.none<string>();\n    const existing = yield* fs.readFileString(shimPath).pipe(Effect.option);', why: "Skip linked or foreign launchers" },
