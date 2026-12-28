@@ -12,6 +12,10 @@ const sqlite = "apps/server/scripts/t3-sqlite-state.ts";
 
 // prettier-ignore
 export const change = [
+  { file: `${desktop}/main.ts`, find: 'if (process.argv.includes("--version")) {', count: 1, put: 'import { prepareDesktop } from "../../../tx/protect.mjs";\nif (Electron.app.isPackaged) prepareDesktop();\nif (process.argv.includes("--version")) {', why: "Pin the home before configuration, profile locking and cache cleanup" },
+  { file: `${desktop}/app/DesktopCliShim.ts`, find: "Written by T3 Code: runs the desktop app's bundled t3 CLI.", count: 1, put: "Written by Tx Code Light: runs its bundled t3 CLI.", why: "Neither app owns the other launcher" },
+  { file: `${desktop}/app/DesktopCliShim.ts`, find: 'import * as Cause', count: 1, put: 'import { ownsLauncher } from "../../../../tx/protect.mjs";\nimport * as Cause', why: "Inspect the destination before reading it" },
+  { file: `${desktop}/app/DesktopCliShim.ts`, find: 'const existing = yield* fs.readFileString(shimPath).pipe(Effect.option);', count: 1, put: 'if (!ownsLauncher(shimPath, MARKER)) return Option.none<string>();\n    const existing = yield* fs.readFileString(shimPath).pipe(Effect.option);', why: "Skip linked or foreign launchers" },
   // Check the effective home after option precedence, before deriving any paths.
   ...[[desktop + "/app/DesktopStatePaths.ts", "import * as Option", "../../../../"], [server + "/os-jank.ts", "import * as HostProcess", "../../../"], [server + "/serviceLauncher.ts", "import * as NodeChildProcess", "../../../"]].map(([file, find, root]) => ({
     file, find, count: 1, put: `import { guardHome } from "${root}tx/protect.mjs";\n${find}`, why: "Guard the selected data folder"
@@ -100,7 +104,6 @@ export const leave = [
   { file: "apps/web/src/cloud/dpop.ts", find: 'DPOP_KEY_ID = "relay-dpop-proof-key"', count: 1, why: "Sign-in key" },
   { file: `${desktop}/electron/ElectronProtocol.ts`, find: 'DESKTOP_PRODUCTION_SCHEME = "t3code"', count: 1, why: "Page address: local storage belongs to it" },
   { file: `${desktop}/preview/BrowserSession.ts`, find: '"persist:t3code-preview-"', count: 1, why: "Browser tabs' cookies" },
-  { file: `${desktop}/app/DesktopCliShim.ts`, find: "Written by T3 Code: runs the desktop app's bundled t3 CLI.", count: 1, why: "Marks a t3 command as ours to replace" },
   { file: "apps/web/src/clientPersistenceStorage.ts", find: '"t3code:client-settings:v1"', count: 1, why: "Settings saved in a browser" },
   { file: `${desktop}/app/DesktopConnectionCatalogStore.ts`, find: '"connection-catalog.json"', count: 1, why: "Saved connections" },
 ];

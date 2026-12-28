@@ -3,7 +3,8 @@ from contextlib import closing, contextmanager
 import hashlib, json, os, plistlib, shutil, sqlite3, struct, subprocess, sys, time
 from pathlib import Path
 
-assert __debug__ and os.environ["RUNNER_ENVIRONMENT"]=="github-hosted"
+if not __debug__ or os.environ.get("RUNNER_ENVIRONMENT")!="github-hosted":
+    raise SystemExit("Requires a disposable hosted runner with assertions enabled")
 assert os.environ["GITHUB_REF"]=="refs/heads/tx/light-copy"
 assert "T3CODE_HOME" not in os.environ
 dmg, version = Path(sys.argv[1]), sys.argv[2]
@@ -20,6 +21,7 @@ ALERTS = dict(notifyOnTurnCompleted=False, notifyOnFailure=True, notifyOnApprova
 
 sys.path.insert(0,str(here))
 from extract import copy
+from observe import compare, files, listeners, processes, snapshot
 
 def say(*text):
     print(time.strftime("%H:%M:%S"), *text, flush=True)
@@ -32,7 +34,7 @@ def run(*command, **options):
 def must(*command):
     done = run(*command)
     if done.returncode:
-        raise RuntimeError(f"{command[0]} {command[1]}: {done.stderr[-400:]}")
+        raise RuntimeError(f"command failed with status {done.returncode}")
     return done.stdout
 
 
@@ -60,10 +62,10 @@ def packaged_manifest(app):
         return json.loads(file.read(entry["size"]))
 
 
-def page(expression):
-    answer = json.loads(run("node", here / "page.mjs", PORT, expression).stdout or '{"error":"no answer"}')
+def page(expression, port=PORT):
+    answer = json.loads(run("node", here / "page.mjs", port, expression).stdout or '{"error":"no answer"}')
     if "error" in answer:
-        raise RuntimeError(answer["error"])
+        raise RuntimeError("window unavailable")
     return answer["value"]
 
 
@@ -80,10 +82,6 @@ def wait(probe, seconds):
         time.sleep(0.5)
 
 
-def files(base):
-    return {str(f.relative_to(base)): (f.stat().st_mtime_ns, hashlib.sha256(f.read_bytes()).hexdigest() if f.is_file() else "") for f in base.rglob("*")}
-
-
 def threads(user):
     with closing(sqlite3.connect((user / "statev2.sqlite").as_uri()+"?mode=ro&immutable=1", uri=True)) as db:
         kept = ("title", "projectId", "pinnedAt", "archivedAt", "settledAt", "modelSelection")
@@ -93,34 +91,43 @@ def threads(user):
 
 
 @contextmanager
-def desktop(app, data, expected):
+def desktop(app, data, expected, *, empty=False, overrides=None, port=PORT, foreign=False):
     user = data / "userdata"
     say("Starting",app.name)
     executable = app/"Contents/MacOS"/plist(app)["CFBundleExecutable"]
-    proc = subprocess.Popen([executable,f"--remote-debugging-port={PORT}","--use-mock-keychain"],
-        env=dict(os.environ,T3CODE_TELEMETRY_ENABLED="false",T3CODE_DISABLE_AUTO_UPDATE="true"),
+    args = [executable, f"--remote-debugging-port={port}"]
+    env = dict(os.environ, T3CODE_TELEMETRY_ENABLED="false")
+    if not empty:
+        args.append("--use-mock-keychain")
+        env["T3CODE_DISABLE_AUTO_UPDATE"] = "true"
+    proc = subprocess.Popen(args, env=env | (overrides or {}),
         stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     server = None
     try:
-        # The first start under translation compiles the whole app, so an Intel app gets longer on Apple silicon.
         seconds = 420 if os.uname().machine=="arm64" else 120
         began = time.monotonic()
-        if not wait(lambda: page("!!window.desktopBridge && document.querySelectorAll('li[data-thread-item]').length"),seconds):
-            for probe in ("location.href","document.readyState","!!window.desktopBridge","(document.body?.innerText ?? '').slice(0,400)"):
-                try: say(probe,"=",repr(page(probe)))
-                except Exception as error: say(probe,"failed:",repr(error))
-            say("Exit code",proc.poll(),"· server state file",(user/"server-runtime.json").exists())
-            raise AssertionError(f"{app.name} listed no thread within {seconds} s")
-        say(app.name,"listed its threads after",round(time.monotonic()-began),"s")
+        ready = '[role="main"] h1' if empty else 'li[data-thread-item]'
+        if not wait(lambda: page(f"!!window.desktopBridge && !!document.querySelector('{ready}')", port),seconds):
+            for flag, probe in (("loaded","document.readyState === 'complete'"),
+                                ("bridge","!!window.desktopBridge"),
+                                ("main","!!document.querySelector('[role=main]')"),
+                                ("threads","!!document.querySelector('li[data-thread-item]')")):
+                try: say(flag, page(probe, port) is True)
+                except Exception: say(flag, "NOT SEEN")
+            say("exited",proc.poll() is not None,"server state",(user/"server-runtime.json").exists())
+            raise AssertionError(f"{app.name} did not reach its start screen within {seconds} s")
+        say(app.name,"opened after",round(time.monotonic()-began),"s")
         state = json.loads((user/"server-runtime.json").read_text())
         server = state["pid"]
         assert state["serverVersion"]==expected
-        launcher = data/"bin/t3"
-        assert wait(launcher.exists,20)
-        assert str(data) in launcher.read_text() and str(app) in launcher.read_text()
-        assert "launch-check-other" in must(launcher,"thread","show","launch-check-other","--json")
-        say("Server version and bundled CLI passed",expected)
-        yield
+        if not foreign:
+            launcher = data/"bin/t3"
+            assert wait(launcher.exists,20)
+            assert str(data) in launcher.read_text() and str(app) in launcher.read_text()
+            if not empty:
+                assert "launch-check-other" in must(launcher,"thread","show","launch-check-other","--json")
+            say("Server version and bundled CLI passed",expected)
+        yield proc.pid, server
     finally:
         if proc.poll() is None:
             run("osascript","-e",f'tell application "{app}" to quit')
@@ -128,11 +135,83 @@ def desktop(app, data, expected):
             except subprocess.TimeoutExpired:
                 proc.terminate()
                 proc.wait(30)
+                raise AssertionError("quit required termination")
         def stopped():
             try: os.kill(server,0)
             except ProcessLookupError: return True
             return False
         if server: assert wait(stopped,30), "server still running"
+
+def current():
+    return {"home": files(base), "browser": files(first), "launcher": files(base/"bin")}
+
+
+def changes(before, after):
+    return {key: {path for path in a.keys() | after[key].keys() if a.get(path) != after[key].get(path)}
+            for key, a in before.items()}
+
+
+def update_files():
+    caches = home/"Library/Caches"
+    return (files(old), {d.name: files(d) for d in caches.iterdir()
+                         if "updater" in d.name.lower() or "net.coriou.txcode.ShipIt" == d.name})
+
+
+def empty_start(running, inherited, baseline):
+    say("Empty start, original", "open" if running else "closed", "inherited", inherited)
+    assert not light.exists() and not second.exists()
+    env = dict(T3CODE_HOME=str(base), VITE_DEV_SERVER_URL="http://127.0.0.1:1",
+               T3CODE_DESKTOP_USER_DATA_DIR=str(first), T3CODE_PORT="3773",
+               T3CODE_CLI_PATH=str(base/"bin/t3")) if inherited else {}
+    before = snapshot(work, handlers)
+    update = update_files()
+    original = current()
+    failed = []
+    with desktop(new,light,version,empty=True,overrides=env) as roots:
+        assert second.is_dir() and page("localStorage.getItem('fixture')") is None
+        assert "Written by Tx Code Light:" in (light/"bin/t3").read_text()
+        assert "Written by T3 Code:" not in (light/"bin/t3").read_text()
+        assert not page("!!document.querySelector('li[data-thread-item]')")
+        # The local agent setup heading has a subtitle. The account gate has none.
+        for _ in range(3):
+            if not page("""!!document.querySelector('[role=main] h1 span') &&
+                        !document.querySelector('input[type=password],.cl-signIn-root') &&
+                        !/sign in below|sign in with (github|google|email|a passkey)/i.test(document.body.innerText)"""):
+                failed.append("sign-in")
+                break
+            time.sleep(1)
+        say("sign-in", "CHANGED account gate or unexpected screen" if failed else "SAME local setup")
+        disabled = page("window.desktopBridge.getUpdateState()")["status"]=="disabled"
+        say("Light updates", "SAME disabled" if disabled else "CHANGED")
+        if not disabled: failed.append("updates")
+        owned = processes(new, roots)
+        assert set(roots) <= owned
+        ports = {port for port,pids in listeners().items() if pids & owned}
+        assert int(PORT) in ports and len(ports) >= 2
+    gone = wait(lambda: not processes(new, owned), 30)
+    say("processes", "SAME none left" if gone else "CHANGED still running")
+    if not gone: failed.append("processes")
+    remaining = ports & listeners().keys()
+    say("listening TCP ports", "SAME none left" if not remaining else "CHANGED still listening", len(ports), "observed")
+    if remaining: failed.append("ports")
+    for key, paths in changes(original,current()).items():
+        if not paths:
+            say("original", key, "SAME")
+        elif running and key != "launcher":
+            extra = paths - baseline[key]
+            say("original", key, "CHANGED", len(paths), "also changed alone", len(paths)-len(extra),
+                "writer NOT SEEN" if extra else "SAME paths as control")
+        else:
+            say("original", key, "CHANGED", len(paths))
+            failed.append(key)
+    unchanged = update == update_files()
+    say("original bundle and update caches", "SAME" if unchanged else "CHANGED")
+    if not unchanged: failed.append("original update")
+    failed.extend(compare(before, snapshot(work, handlers), handlers, say))
+    assert not failed, failed
+    for directory in (light, second):
+        directory.rename(work/(directory.name+f"-{running}-{inherited}"))
+
 
 work.mkdir()
 old_dmg = work/"old.dmg"
@@ -168,6 +247,51 @@ assert first.is_dir() and not second.exists() and not light.exists()
 (source/"attachments/sample.txt").write_bytes(b"fixture")
 schema,rows,texts = threads(source)
 assert schema==133 and len(rows)>=2 and texts
+say("Runner", must("uname","-m").strip(), must("sw_vers","-productVersion").strip())
+handlers = sorted({"http","https","t3code","t3code-dev"} |
+                  {s for t in plist(old)["CFBundleURLTypes"] for s in t["CFBundleURLSchemes"]})
+(work/"sample.html").touch()
+must("swiftc", here/"handlers.swift", "-o", work/"handlers")
+for inherited in (False, True):
+    empty_start(False, inherited, {})
+with desktop(old,base,OLD,port="9334"):
+    alone = current()
+    time.sleep(20)
+    baseline = changes(alone,current())
+    for inherited in (False, True):
+        empty_start(True, inherited, baseline)
+        assert page("localStorage.getItem('fixture')", "9334")=="original"
+        assert page("!!document.querySelector('li[data-thread-item]')", "9334")
+
+original = current()
+second.symlink_to(first)
+try:
+    executable = new/"Contents/MacOS"/plist(new)["CFBundleExecutable"]
+    refused = run(executable)
+    assert refused.returncode==78 and current()==original
+    say("Linked browser refused, original SAME")
+finally:
+    second.unlink()
+# Even an empty linked bin is foreign. A copied 5954 launcher must be left alone too.
+for linked in (True, False):
+    light.mkdir()
+    folder = light/"bin"
+    if linked:
+        other = work/"other-bin"
+        other.mkdir()
+        folder.symlink_to(other)
+    else:
+        folder.mkdir()
+        shutil.copyfile(base/"bin/t3", folder/"t3")
+    protected = other if linked else folder
+    saved = files(protected)
+    with desktop(new,light,version,empty=True,foreign=True):
+        assert files(protected)==saved
+    assert files(protected)==saved and current()==original
+    say("Linked" if linked else "Foreign", "launcher SAME")
+    for directory in (light, second):
+        directory.rename(work/(directory.name+f"-bin-{linked}"))
+schema,rows,texts = threads(source)
 original = files(base),files(first)
 copy(source/db,target/db,"2026-05-01T00:00:00Z")
 for name in ("environment-id","client-settings.json"):

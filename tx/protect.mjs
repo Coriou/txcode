@@ -67,3 +67,49 @@ function protectedFile(file, names) {
   }
   return false;
 }
+
+const inspect = (path) => NodeFS.lstatSync(path, { throwIfNoEntry: false });
+
+export function prepareDesktop() {
+  for (const key of [
+    "VITE_DEV_SERVER_URL",
+    "T3CODE_DESKTOP_USER_DATA_DIR",
+    "T3CODE_HOME",
+    "T3CODE_PORT",
+    "T3CODE_CLI_PATH",
+    "T3CODE_DESKTOP_LAUNCHER_PATH",
+    "T3CODE_DEV_REMOTE_T3_SERVER_ENTRY_PATH",
+  ])
+    delete process.env[key];
+  if (process.platform !== "darwin") return;
+  const home = NodeOS.userInfo().homedir;
+  process.env.HOME = home;
+  delete process.env.APPIMAGE;
+  const base = NodePath.join(home, ".txcode-light");
+  const support = NodePath.join(home, "Library", "Application Support");
+  const profile = NodePath.join(support, "txcode-light-v2");
+  if (
+    [
+      base,
+      NodePath.join(base, "userdata"),
+      profile,
+      NodePath.join(support, "txcode-light"),
+      NodePath.join(support, "Tx Code Light (Legacy)"),
+    ].some((path) => inspect(path)?.isSymbolicLink()) ||
+    resolve(NodePath.join(support, "txcode-v2")) === resolve(profile)
+  ) {
+    console.error("Refusing to open a linked desktop profile.");
+    process.exit(78);
+  }
+}
+
+export function ownsLauncher(file, marker) {
+  const bin = NodePath.dirname(file);
+  const directory = inspect(bin);
+  if (directory && !directory.isDirectory()) return false;
+  const target = inspect(file);
+  if (!target) return !directory || NodeFS.readdirSync(bin).length === 0;
+  if (!target.isFile() || target.nlink !== 1) return false;
+  const header = NodeFS.readFileSync(file, "utf8").split(/\r?\n/, 2)[1];
+  return header === `# ${marker}` || header === `rem ${marker}`;
+}
