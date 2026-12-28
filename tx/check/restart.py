@@ -10,6 +10,7 @@ repo, old = Path.cwd(), work/"previous"
 home, project, other = work/"user", work/"fruit", work/"garden"
 data = home/".txcode/userdata"
 db = data/"statev2.sqlite"
+large="--large" in sys.argv
 P = "orchestration_v2_projection_"
 settings = data/"settings.json"
 data.mkdir(parents=True)
@@ -118,9 +119,9 @@ with serve(old,"seed"):
             edits=[dict(tag="orchestration.dispatchCommand",payload=dict(type="thread."+action,threadId=ids[name],
                    commandId=str(uuid.uuid4()))) for action,name in [("pin","pinned"),("settle","child"),("archive","archive")]]
             for key,thread in [("off","child"),("once","pinned"),("interval","interrupted"),("fixed","retry"),("overdue","retry")]:
-                schedule=dict(type="interval",everyMs=3600000)
-                if key=="fixed": schedule=dict(type="fixed_time",timeOfDay=time.strftime("%H:%M",time.gmtime(time.time()+3000)))
-                if key in ("once","overdue"): schedule=dict(type="once",runAt=time.strftime("%Y-%m-%dT%H:%M:%S.000Z",time.gmtime(time.time()+7200)))
+                schedule=dict(type="interval",everyMs=14400000 if large else 3600000)
+                if key=="fixed": schedule=dict(type="fixed_time",timeOfDay=time.strftime("%H:%M",time.gmtime(time.time()+(13800 if large else 3000))))
+                if key in ("once","overdue"): schedule=dict(type="once",runAt=time.strftime("%Y-%m-%dT%H:%M:%S.000Z",time.gmtime(time.time()+(18000 if large else 7200))))
                 edits.append(dict(tag="scheduledTasks.upsert",payload=dict(id=key,title=key,prompt="inspect "+key,
                     enabled=key!="off",schedule=schedule,projectId=pid,threadId=ids[thread],threadMode="continue",
                     workspaceStrategy=dict(type="root"),modelSelection=dict(instanceId="codex",model="gpt-5.4"),
@@ -183,14 +184,13 @@ with closing(sqlite3.connect(db)) as c,c:
     q("""update scheduled_tasks set created_at=?,updated_at=?,next_run_at=?,schedule_json=json_set(schedule_json,'$.runAt',?)
         where task_id='overdue'""",(past,past,due,due))
     q("""update scheduled_tasks set created_at=?,updated_at=?,last_run_at=?,last_run_status='succeeded',run_count=1,next_run_at=?
-        where task_id='interval'""",(past,stamp(-600),stamp(-600),stamp(3000)))
+        where task_id='interval'""",(past,stamp(-600),stamp(-600),stamp(13800 if large else 3000)))
     q("""update scheduled_tasks set created_at=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ',next_run_at,'-1 day'),
         last_run_at=strftime('%Y-%m-%dT%H:%M:%fZ',next_run_at,'-1 day'),last_run_status='succeeded',run_count=1
         where task_id='fixed'""",(stamp(-90000),))
     assert q("select count(*) from scheduled_tasks").fetchone()==(5,)
     print("history",q("select max(migration_id) from effect_sql_migrations").fetchone())
 
-large="--large" in sys.argv
 if large:
     sys.path.insert(0,str(Path(__file__).parent))
     from volume import expand
@@ -199,6 +199,7 @@ if large:
 def snapshot():
     with closing(sqlite3.connect(db)) as c:
         q=c.execute
+        if large: q("pragma cache_size=-2097152")
         assert list(q("pragma integrity_check"))==[("ok",)] and not list(q("pragma foreign_key_check"))
         def rows(table,cols):
             return {k:rest for k,*rest in q(f"select {cols} from {table} where {cols.split(',')[0]} not glob 'bulk-*'")}
@@ -228,7 +229,7 @@ def snapshot():
             runs=rows(P+"runs","run_id,thread_id,status"),
             retry=rows("orchestration_v2_effect_outbox","effect_id,status,available_at,last_error"))
 
-import threading
+import threading, resource
 from collections import Counter
 scratch=work/"scratch"
 scratch.mkdir()
@@ -245,11 +246,11 @@ def meter(label):
         while not stop.is_set():
             sizes=[size(db),size(Path(str(db)+"-wal")),sum(size(p) for p in scratch.glob("*")),
                    available-shutil.disk_usage(work).free,0,0,0]
-            if (work/"pid").exists():
+            if label.startswith("restore") or (work/"pid").exists():
                 try:
-                    pid=(work/"pid").read_text()
+                    pid=str(os.getpid()) if label.startswith("restore") else (work/"pid").read_text()
                     for line in Path(f"/proc/{pid}/status").read_text().splitlines():
-                        if line.startswith("VmHWM:"): sizes[4]=int(line.split()[1])*1024
+                        if line.startswith("VmRSS:" if label.startswith("restore") else "VmHWM:"): sizes[4]=int(line.split()[1])*1024
                     io=dict(line.split(":") for line in Path(f"/proc/{pid}/io").read_text().splitlines())
                     sizes[5:]=[int(io["read_bytes"]),int(io["write_bytes"])]
                     if large:
@@ -296,8 +297,6 @@ def trial(root,label):
     assert now["bulk"]==baseline["bulk"]
     for field in ("threads","projects","attachment","sessions","native","checkpoints","messages"):
         assert all(now[field].get(k)==v for k,v in baseline[field].items()), field
-    for key in ("once","interval","fixed","off"):
-        assert now["tasks"][key]==baseline["tasks"][key],key
     with closing(sqlite3.connect(db)) as c:
         print("failed tasks",list(c.execute("select task_id,substr(last_run_error,1,160) from scheduled_tasks where last_run_status='failed'")))
         print("integrity ok, migration",c.execute("select max(migration_id) from effect_sql_migrations").fetchone()[0])
@@ -317,7 +316,12 @@ def trial(root,label):
     print("runs",[(names.get(t,"new"),s) for t,s in now["runs"].values()])
     print("retry state",[now["retry"].get(k) for k,v in baseline["retry"].items() if v[2]=="fixture retry"])
     print("tasks",[(k,v[:4]) for k,v in now["tasks"].items()])
+    if label=="update":
+        with closing(sqlite3.connect(db)) as c:
+            assert c.execute("select max(migration_id) from effect_sql_migrations").fetchone()==(185,)
     if label=="update" and control: print("same settings",now["settings"]==control["settings"])
+    for key in ("once","interval","fixed","off"):
+        assert now["tasks"][key]==baseline["tasks"][key],key
     return now
 def restore():
     with meter("replace"):
@@ -339,7 +343,9 @@ updated=trial(repo,"update")
 converted=work/"converted"
 data.rename(converted)
 with meter("restore clean"):
+    print("restore process peak KiB before",resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
     recover()
+    print("restore process peak KiB after",resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
 assert baseline==snapshot()
 cold()
 back=trial(old,"restored")
