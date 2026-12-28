@@ -4,9 +4,10 @@ from pathlib import Path
 from contextlib import closing
 
 assert __debug__ and os.environ["RUNNER_ENVIRONMENT"] == "github-hosted"
-assert os.environ["GITHUB_REF"] == "refs/heads/tx/light-copy"
+offline = os.environ["GITHUB_REF"] == "refs/heads/tx/copy-tool"
+assert offline or os.environ["GITHUB_REF"] == "refs/heads/tx/light-copy"
 assert Path.cwd() == Path(os.environ["RUNNER_TEMP"]).resolve()
-ddl, migrations = json.loads(gzip.decompress(base64.b64decode(os.environ["DDL"])))
+ddl, migrations = ([],[]) if offline else json.loads(gzip.decompress(base64.b64decode(os.environ["DDL"])))
 sys.path.insert(0,str(Path(__file__).parent))
 from extract import P, copy, schema
 print("SQLite", sqlite3.sqlite_version, "objects", len(ddl))
@@ -17,7 +18,7 @@ old = "2026-04-01T00:00:00.000Z"
 def populate(db, goal):
     q = db.execute
     db.executescript("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA cache_size=-128000; PRAGMA temp_store=MEMORY;")
-    schema(q,ddl)
+    if not offline: schema(q,ddl)
     db.executemany("INSERT INTO effect_sql_migrations(migration_id,name) VALUES (?,?)",migrations)
     q("CREATE TEMP TABLE work(i INTEGER, id TEXT, tid TEXT, typ TEXT)")
     q("CREATE TEMP TABLE numbers(n INTEGER)")
@@ -88,7 +89,12 @@ def measure(src,dst):
     sampler.start()
     try:
         before = io()
-        copy(src,dst,stamp)
+        if offline:
+            sys.path.insert(0,str(Path(__file__).parents[1]))
+            import offline as tool
+            tool.export(src.parents[1], dst.parents[1], lambda *args: tool.build(*args, stamp))
+        else:
+            copy(src,dst,stamp)
         after = io()
     finally:
         stop.set()
@@ -97,13 +103,19 @@ def measure(src,dst):
     print("copy seconds",round(time.monotonic()-start,2),"peak RSS KiB",resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
           "extra disk peak bytes",disk[0]-min(disk),"source",src.stat().st_size,"result",dst.stat().st_size,
           "IO", {k:after[k]-before[k] for k in after})
-    subprocess.run([sys.executable,"-IuB","verify.py",src,dst],check=True)
+    subprocess.run([sys.executable,"-IuB",Path(__file__).with_name("verify.py"),src,dst],check=True)
 
 limit = min(20,(shutil.disk_usage(".").free//G-3)//2)
-assert limit>=2
+assert limit>=2 and (not offline or limit==20)
 for scale in ([20] if limit==20 else [limit//2,limit]):
     root = Path.cwd()/f"experiment-{scale}"
     src,dst = root/"old/history.sqlite",root/"new/history.sqlite"
+    if offline:
+        src,dst = [root/d/"userdata/statev2.sqlite" for d in ("old","new")]
+        src.parent.mkdir(parents=True)
+        shutil.copyfile("empty.sqlite",src)
+        (src.parent/"server-owner.sqlite").touch()
+        (src.parent/"environment-id").write_text("01234567-1234-4321-8123-123456789abc")
     (src.parent/"attachments").mkdir(parents=True)
     (src.parent/"attachments/sample.txt").write_bytes(b"fixture")
     child = os.fork()

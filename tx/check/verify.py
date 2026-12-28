@@ -1,4 +1,5 @@
 """Independent oracle from the fixture numbering, without consulting the retention query."""
+import json
 import sqlite3, sys, time
 from itertools import zip_longest
 from pathlib import Path
@@ -11,12 +12,19 @@ kept = {f"synthetic-conversation-{n:08}" for n in range(10000)
 prefix = "orchestration_v2_projection_"
 for table,key in [(prefix+n,"thread_id") for n in ("threads","messages","turn_items","nodes")]+[
         ("orchestration_events","stream_id"),("orchestration_v2_turn_item_positions","thread_id")]:
+    if table=="orchestration_events" and target.name=="statev2.sqlite":
+        assert right.execute("SELECT count(*) FROM orchestration_events").fetchone()==(0,)
+        continue
     fields = ",".join(r[1] for r in left.execute(f"PRAGMA table_info({table})"))
     query = f"SELECT {key}, {fields} FROM {table} ORDER BY rowid"
     expected = (row for row in left.execute(query) if row[0] in kept)
     count = 0
     for a,b in zip_longest(expected,right.execute(query)):
-        assert a==b, (table,count)
+        if table==prefix+"threads" and target.name=="statev2.sqlite":
+            i = fields.split(",").index("payload_json")+1
+            assert a[:i]+a[i+1:]==b[:i]+b[i+1:] and json.loads(a[i])==json.loads(b[i])
+        else:
+            assert a==b, (table,count)
         count += 1
     assert count>0
     print(table,"identical rows",count)

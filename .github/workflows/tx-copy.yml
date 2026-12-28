@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
-      ddl: ${{ steps.seed.outputs.ddl }}
+      empty: ${{ steps.seed.outputs.empty }}
     steps:
       - name: Fetch the old server
         run: |
@@ -27,8 +27,6 @@ jobs:
       - name: Apply the original migrations to an empty file
         id: seed
         run: |
-          curl -fsSL --retry 3 "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/tx/check/seed.py" -o seed.py
-          sed -i s:tx/light-copy:tx/copy-tool: seed.py
           cd apps/server
           node --input-type=module <<'JS'
           import * as SQLite from "@t3tools/shared/nodeSqliteClient";
@@ -36,7 +34,7 @@ jobs:
           import { runMigrations } from "./src/persistence/Migrations.ts";
           await Effect.runPromise(runMigrations().pipe(Effect.provide(SQLite.layer({filename:"empty.sqlite"}))));
           JS
-          python3 -IuB ../../seed.py
+          echo "empty=$(gzip -c empty.sqlite | base64 -w0)" >> "$GITHUB_OUTPUT"
   isolation:
     if: github.repository == 'Coriou/txcode'
     runs-on: ubuntu-24.04
@@ -47,3 +45,40 @@ jobs:
           persist-credentials: false
           sparse-checkout: tx
       - run: python3 -IOB tx/check/offline.py
+  history:
+    needs: schema
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Fetch this branch
+        run: |
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git sparse-checkout set --no-cone '/*' '!/.repos/' '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
+          git fetch -q --no-tags --filter=blob:none --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+      - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+      - run: vp install --frozen-lockfile --filter=t3... --filter=@t3tools/scripts...
+      - run: node tx/rename.mjs .
+      - name: Copy an invented history and migrate
+        env:
+          EMPTY: ${{ needs.schema.outputs.empty }}
+        run: |
+          cd "$RUNNER_TEMP"
+          echo "$EMPTY" | base64 -d | gzip -d > empty.sqlite
+          python3 -IuB "$GITHUB_WORKSPACE/tx/check/size.py"
+          cd "$GITHUB_WORKSPACE/apps/server"
+          node --input-type=module <<'JS'
+          import * as SQLite from "@t3tools/shared/nodeSqliteClient";
+          import * as Effect from "effect/Effect";
+          import { runMigrations } from "./src/persistence/Migrations.ts";
+          const steps = await Effect.runPromise(runMigrations().pipe(Effect.provide(SQLite.layer({filename:process.env.RUNNER_TEMP+"/experiment-20/new/userdata/statev2.sqlite"}))));
+          if (steps.at(-1)?.[0] !== 185) throw Error("Incomplete migration");
+          JS
+          cd "$RUNNER_TEMP/experiment-20"
+          stat -c '%s bytes' new/userdata/statev2.sqlite
+          python3 -IuB "$GITHUB_WORKSPACE/tx/check/verify.py" {old,new}/userdata/statev2.sqlite
