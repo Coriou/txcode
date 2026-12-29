@@ -261,9 +261,12 @@ export const layer = Layer.effectDiscard(
         // Request spans would record the caller's login.
         Effect.provideService(HttpMiddleware.TracerDisabledWhen, () => true),
         Effect.catchCause((cause) =>
-          Effect.logWarning(`usage feed is off: could not listen on port ${USAGE_FEED_PORT}`, {
-            cause,
-          }),
+          Effect.logWarning(
+            `Tailscale usage feed is off: could not listen on port ${USAGE_FEED_PORT}`,
+            {
+              cause,
+            },
+          ),
         ),
       ),
     );
