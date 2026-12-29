@@ -140,7 +140,7 @@ const setup = Effect.fn(function* (
   refreshUsageLimits: Effect.Effect<void> = Effect.void,
 ) {
   yield* TestClock.setTime(NOW);
-  const handler = yield* UsageFeed.make.pipe(
+  const { tailnet } = yield* UsageFeed.make.pipe(
     Effect.provide(
       Layer.mergeAll(
         Layer.mock(ProviderRegistry.ProviderRegistry)({
@@ -160,11 +160,11 @@ const setup = Effect.fn(function* (
       ),
     ),
   );
-  return (headers: Record<string, string>) =>
-    handler.pipe(
+  return (headers: Record<string, string>, method = "GET") =>
+    tailnet.pipe(
       Effect.provideService(
         HttpServerRequest.HttpServerRequest,
-        HttpServerRequest.fromWeb(new Request("http://127.0.0.1/", { headers })),
+        HttpServerRequest.fromWeb(new Request("http://127.0.0.1/", { headers, method })),
       ),
       Effect.map(HttpServerResponse.toWeb),
     );
@@ -174,6 +174,7 @@ it.effect("refuses callers without a tailnet identity or a tailnet host", () =>
   Effect.gen(function* () {
     const get = yield* setup(() => Effect.die("a refused request must not read usage"));
     const { host, ...identityOnly } = SERVED;
+    assert.equal((yield* get(SERVED, "POST")).status, 405);
     assert.equal((yield* get({ host })).status, 403);
     assert.equal((yield* get({ host, "tailscale-user-login": " " })).status, 403);
     assert.equal((yield* get({ ...identityOnly, host: "127.0.0.1:3770" })).status, 403);
@@ -184,6 +185,7 @@ it.effect("refuses callers without a tailnet identity or a tailnet host", () =>
 it.effect("serves pooled limits and 90 days of spend without account details", () =>
   Effect.gen(function* () {
     const get = yield* setup((input) => Effect.succeed(summaryOf(input)));
+    assert.equal((yield* get(SERVED, "HEAD")).status, 200);
     const response = yield* get({ ...SERVED, host: "mac.tail1234.ts.net.:443" });
     assert.equal(response.status, 200);
     const body = yield* Effect.promise(() => response.text());

@@ -109,7 +109,7 @@ Then read `https://<machine>.<tailnet>.ts.net/usage.json`. To turn it off, run `
 
 - **Who can read it**: People signed in to your tailnet whose access rules reach this Mac, and anyone you share this Mac with in Tailscale. Tagged devices are refused. Do not use Tailscale Funnel; the feed refuses its requests.
 - **When it answers**: The Mac must be awake with Tx Code running. Only the server using the default `~/.txcode` folder serves the feed.
-- **How fresh it is**: Reading the feed refreshes data older than 5 minutes; nothing runs while nobody reads it. If a refresh is slow, you get the last known values and the next read has the new ones.
+- **How fresh it is**: The feed refreshes data older than 5 minutes when you request it. If a refresh is slow, you get the last known values and the next read has the new ones.
 - **What it leaves out**: Emails, plans, file paths, and HTTP quota sources. It does include the names you give providers in **Settings → Providers**. A limit's label can name the model family it applies to.
 
 ```json
@@ -178,3 +178,11 @@ Limits match **Usage → Limits**, with the accounts of one provider pooled:
 - `byAccount` gives the same figures for each account on its own, next reset first.
 
 `days` runs oldest to newest, and is `null` while spend cannot be read. `tokens` is the sum of the four counts after it. `inputTokens` leaves out cached input, and `outputTokens` includes reasoning. Grok Build appears as `cursor`. Check `checkedAt` and `resetsAt` before trusting a limit: an old reading is still sent.
+
+### Optional local network access on macOS
+
+A reader on the same subnet can fetch the same JSON without Tailscale. Use a client that supports TLS 1.2 with `ECDHE-PSK-CHACHA20-POLY1305` and send `GET /` to the Mac’s private IPv4 address on port 3771.
+
+Create `~/.txcode/usage-feed-lan` with mode `0600` under your own account. On the first line put the router’s LAN hardware address in colon-separated hex. Add one line per reader with an opaque ID (1–64 letters, digits, underscores or hyphens), one space and a unique, randomly generated 32-byte key encoded as 64 hex digits. Transfer the ID and key privately. The ID is visible during the handshake.
+
+Remove a line to revoke access or delete the file to turn the listener off. Tx Code checks every five seconds and before sending data. The router address helps detect network changes, but another router can copy it. Keep keys private and never forward this port.
