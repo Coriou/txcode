@@ -53,6 +53,10 @@ model.
 
 ## Non-standard principals
 
+- **Fork-local LAN usage readers** authenticate to a separate macOS listener with a per-device
+  TLS key. The router hardware address limits where it listens and can be spoofed. Only the key
+  authenticates a reader. Use opaque identities because TLS 1.2 sends them in clear text.
+  The listener never issues sessions or routes requests to the environment API.
 - **Guest links are not sessions.** [GuestShareService](../../apps/server/src/guest/GuestShareService.ts)
   issues HMAC tokens bound to one share in the thread projection—never `SessionStore` rows—so no
   RPC, WebSocket, or MCP route can accept one. Closing, replacing, or archiving the share revokes

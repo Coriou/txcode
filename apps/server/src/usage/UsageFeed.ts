@@ -6,6 +6,7 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { USAGE_CONTRACT_VERSION } from "@t3tools/contracts/usage";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { enumerateDays, makeWindow } from "@t3tools/shared/usageFormat";
 import {
   collectLimitAccounts,
@@ -22,6 +23,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as References from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
@@ -32,6 +34,7 @@ import { resolveBaseDir } from "../os-jank.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerActivation from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as UsageFeedLan from "./UsageFeedLan.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 import * as UsageService from "./UsageService.ts";
 
@@ -187,7 +190,30 @@ export const make = Effect.gen(function* () {
     }));
   });
 
-  return Effect.gen(function* () {
+  const read = Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const window = makeWindow(SPEND_DAYS, DateTime.toDateUtc(now));
+    const [limits, days] = yield* Effect.all(
+      [
+        readLimits(),
+        readDays(window).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("usage feed could not read spend", { cause }).pipe(Effect.as(null)),
+          ),
+        ),
+      ],
+      { concurrency: "unbounded" },
+    );
+    return {
+      version: 1,
+      generatedAt: DateTime.formatIso(now),
+      timeZone: window.timeZone,
+      limits,
+      days,
+    };
+  });
+
+  const tailnet = Effect.gen(function* () {
     const { headers, method } = yield* HttpServerRequest.HttpServerRequest;
     // Tailscale Serve replaces this header with the signed-in user, and sends none for tagged devices
     // or Funnel. The Host check keeps a web page on this machine from rebinding its name to loopback.
@@ -203,30 +229,9 @@ export const make = Effect.gen(function* () {
     if (method !== "GET" && method !== "HEAD") {
       return HttpServerResponse.empty({ status: 405, headers: { allow: "GET, HEAD" } });
     }
-    const now = yield* DateTime.now;
-    const window = makeWindow(SPEND_DAYS, DateTime.toDateUtc(now));
-    const [limits, days] = yield* Effect.all(
-      [
-        readLimits(),
-        readDays(window).pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("usage feed could not read spend", { cause }).pipe(Effect.as(null)),
-          ),
-        ),
-      ],
-      { concurrency: "unbounded" },
-    );
-    return HttpServerResponse.jsonUnsafe(
-      {
-        version: 1,
-        generatedAt: DateTime.formatIso(now),
-        timeZone: window.timeZone,
-        limits,
-        days,
-      },
-      { headers: { "cache-control": "no-store" } },
-    );
+    return HttpServerResponse.jsonUnsafe(yield* read, { headers: { "cache-control": "no-store" } });
   });
+  return { read, tailnet };
 });
 
 // Another program can still hold the port while the app starts: keep trying for a minute.
@@ -253,13 +258,24 @@ export const layer = Layer.effectDiscard(
       return;
     yield* ServerActivation.forkParked(
       Effect.gen(function* () {
-        const handler = yield* make;
+        const { read, tailnet } = yield* make;
+        if ((yield* HostProcess.Platform) === "darwin") {
+          const run = Effect.runPromiseWith(yield* Effect.context<never>());
+          const quietRead = Effect.provideService(read, References.MinimumLogLevel, "None");
+          const lan = UsageFeedLan.make(config.baseDir, (signal) => run(quietRead, { signal }));
+          yield* Effect.addFinalizer(() => Effect.sync(lan.close));
+          yield* Effect.promise(lan.refresh).pipe(
+            Effect.catchCause(() => Effect.void),
+            Effect.repeat({ schedule: Schedule.spaced("5 seconds") }),
+            Effect.forkScoped,
+          );
+        }
         const server = yield* NodeHttpServer.make(NodeHttp.createServer, {
           host: "127.0.0.1",
           port: USAGE_FEED_PORT,
           gracefulShutdownTimeout: 0,
         }).pipe(retryBind);
-        yield* server.serve(Effect.interruptible(handler));
+        yield* server.serve(Effect.interruptible(tailnet));
       }).pipe(
         // Request spans would record the caller's login.
         Effect.provideService(HttpMiddleware.TracerDisabledWhen, () => true),

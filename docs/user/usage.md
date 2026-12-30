@@ -101,3 +101,11 @@ Open **Settings → Providers → Usage sources → Add source → HTTP quota so
 ```
 
 `kind` is `session`, `weekly`, `monthly`, or `other`. Setting `providerInstanceId` binds the quota windows to that instance's thread details card.
+
+## Optional LAN usage feed on macOS
+
+On macOS, a reader on the same subnet can fetch the same read-only JSON as the Tailscale usage feed. It includes local provider limits, provider display names and the last 90 days of spend. Use a client that supports TLS 1.2 with `ECDHE-PSK-CHACHA20-POLY1305` and send `GET /` to the Mac’s private IPv4 address on port 3771.
+
+In Tx Code’s default home, create `~/.txcode/usage-feed-lan` with mode `0600` under your own account. On the first line put the router’s LAN hardware address in colon-separated hex. Add one line per reader with an opaque ID (1–64 letters, digits, underscores or hyphens), one space and a unique, randomly generated 32-byte key encoded as 64 hex digits. Transfer the ID and key privately. The ID is visible during the handshake.
+
+Remove a line to revoke access or delete the file to turn the listener off. Tx Code checks every five seconds and before sending data. The router address helps detect network changes, but another router can copy it. Keep keys private and never forward this port.
