@@ -1,6 +1,6 @@
 """Exercise the two packaged applications in a disposable runner account only."""
 from contextlib import closing, contextmanager
-import hashlib, json, os, plistlib, shutil, sqlite3, struct, subprocess, sys, time
+import hashlib, ipaddress, json, os, plistlib, shutil, sqlite3, struct, subprocess, sys, time
 from pathlib import Path
 
 if not __debug__ or os.environ.get("RUNNER_ENVIRONMENT")!="github-hosted":
@@ -252,6 +252,40 @@ def put_away(name):
             path.rename(work/f"{name}-{path.name}")
 
 
+def check_loopback(app_pid, server_pid):
+    # The normal feed proves that activation happened. Check again across two
+    # five-second refresh intervals, including both IPv4 and IPv6 sockets.
+    for sample in range(3):
+        if sample:
+            time.sleep(6)
+        assert not os.path.lexists(base / "usage-feed-lan"), "unexpected LAN configuration"
+        parents = [tuple(map(int, row.split())) for row in must("ps", "-axo", "pid=,ppid=").splitlines() if row.strip()]
+        owned = {app_pid, server_pid}
+        for _ in range(len(parents)):
+            children = {pid for pid, parent in parents if parent in owned}
+            if children <= owned:
+                break
+            owned.update(children)
+        feed = False
+        count = 0
+        owner = None
+        for line in must("lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn").splitlines():
+            if line.startswith("p"):
+                owner = int(line[1:])
+            if not line.startswith("n"):
+                continue
+            host, port = line[1:].rsplit(":", 1)
+            assert port != "3771", "unexpected LAN usage listener"
+            if owner not in owned:
+                continue
+            count += 1
+            assert host != "*" and ipaddress.ip_address(host.strip("[]")).is_loopback, "non-loopback TCP listener"
+            if owner == server_pid and port == "3770" and host == "127.0.0.1":
+                feed = True
+        assert feed, "expected the bundled server's loopback usage feed"
+        say("No LAN file, loopback feed active, no LAN listener, all app TCP listeners on loopback", count)
+
+
 def with_access():
     with keychain("granted") as (chain, password):
         chosen = ["-s", "t3code Safe Storage", "-a", "t3code Key"]
@@ -265,11 +299,14 @@ def with_access():
         assert schema == 133 and first.is_dir() and len(rows) >= 2 and texts
         for path in (base, first):
             must("ditto", path, work/f"saved-{path.name}")
-        with desktop(new, base, version):
+        assert not os.path.lexists(base / "usage-feed-lan")
+        with desktop(new, base, version) as processes:
             check()
+            check_loopback(*processes)
             assert cookie("plum") and cookie() == "plum"
-        with desktop(new, base, version):
+        with desktop(new, base, version) as processes:
             check("plum")
+            check_loopback(*processes)
         head, after, messages = threads(source)
         assert head == 191 and rows == after and texts == messages
         assert not list(source.glob("*undecryptable*"))

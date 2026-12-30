@@ -5,7 +5,7 @@ on:
 permissions: {}
 env:
   VERSION: 0.1.19
-  TARGET: 978668d23eb619b1a2716fb87d4dbb8169ff7ece
+  TARGET: 2963057c852cdccbb3efd4ea2419732e1c683125
   UPSTREAM: 1f9a4589f41fcaa452ed8f48c5dc9e78b937d24e
   VITEST_MAX_WORKERS: "2"
 
@@ -72,7 +72,7 @@ jobs:
       - name: Compare fork changes against the nightly
         if: matrix.job == 'changed'
         run: |
-          git fetch -q --no-tags --filter=blob:none --deepen=4 origin "$TARGET"
+          git fetch -q --no-tags --filter=blob:none --deepen=6 origin "$TARGET"
           vp run check:changed "$UPSTREAM" --concurrency 2 --compact
       - name: Check types, style, unused code and translations
         if: matrix.job == 'check'
@@ -100,7 +100,7 @@ jobs:
           persistence=apps/server/src/persistence
           echo 'export { migrationPrefetch };' >> "$persistence/Migrations.ts"
           cp tx/check/prefetch.txt "$persistence/prefetch.test.ts"
-          vp test run "$persistence/prefetch.test.ts" $(git ls-files '*/src/tx/*.test.ts' apps/server/src/usage/UsageFeed.test.ts) apps/desktop/src/tx/updates.test.ts apps/server/src/policy/downloads.test.ts "$badge"
+          vp test run "$persistence/prefetch.test.ts" $(git ls-files '*/src/tx/*.test.ts' 'apps/server/src/usage/UsageFeed*.test.ts') apps/desktop/src/tx/updates.test.ts apps/server/src/policy/downloads.test.ts "$badge"
           python3 tx/check/arguments.py
           vp test run apps/web/src/components/settings/AddProviderInstanceDialog.environment.browser.test.tsx -t "creates a local command"
           python3 tx/check/homes.py
