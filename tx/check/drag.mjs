@@ -220,11 +220,12 @@ try {
       await checkOrder(moved);
       console.log("Dropping below the pins left the order alone");
       await drag("Typography", studio);
-      await page
-        .getByRole("dialog")
-        .getByRole("radio", { name: /Studio/, checked: true })
+      const destination = page.getByRole("dialog").getByRole("option").first();
+      await destination
+        .filter({ hasText: "Studio" })
+        .and(page.locator("[data-highlighted]"))
         .waitFor();
-      console.log("Project move opened with Studio selected");
+      console.log("Project picker opened with Studio first and highlighted");
       await page.keyboard.press("Escape");
       await checkOrder(moved);
     });
