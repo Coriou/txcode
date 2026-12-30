@@ -9,6 +9,14 @@ with tempfile.TemporaryDirectory() as home:
     root = Path(home)
     source = root / "seed"
     source.write_bytes(b"fixture")
+    def guard(target, expected):
+        done = subprocess.run(["node", "--input-type=module", "-e",
+            'import { guardHome } from "./tx/protect.mjs"; guardHome(process.argv[1])', target],
+            env=dict(os.environ, HOME=home), capture_output=True, text=True, timeout=30)
+        assert done.returncode == expected, (target.name, done.returncode)
+        if expected: assert "Refusing to" in done.stderr
+
+    guard(root / ".txcode/worktrees/example/.t3", 0)
     for folder in (".t3", ".txcode", ".txcode-light"):
         real = root / folder
         database = real / "userdata/statev2.sqlite"
@@ -29,13 +37,9 @@ with tempfile.TemporaryDirectory() as home:
                 sidecar.parent.mkdir(parents=True)
                 (sidecar.parent / database.name).write_bytes(b"separate")
                 getattr(sidecar, kind)(original)
-                if folder != ".txcode-light":
-                    done = subprocess.run(["node", "--input-type=module", "-e",
-                        'import { guardHome } from "./tx/protect.mjs"; guardHome(process.argv[1])', target],
-                        env=dict(os.environ, HOME=home), capture_output=True, text=True, timeout=30)
-                    assert done.returncode == 78 and "Refusing to" in done.stderr
                 targets.append(target)
         for target in targets:
+            guard(target, 0 if target == root / ".txcode" else 78)
             for script, args in (
                 ("migrate-dev-db", ["--source", source, "--base-dir", target]),
                 ("migrate-dev-db", ["--drop-resumable", target / "userdata/statev2.sqlite"]),

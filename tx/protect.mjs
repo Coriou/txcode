@@ -27,13 +27,20 @@ export function protectedDatabase(file) {
 
 export function guardHome(input) {
   const base = NodePath.resolve(input.replace(/^~(?=[/\\])/, () => NodeOS.homedir()));
+  const ownData = NodePath.join(NodeOS.homedir(), ".txcode", "userdata");
+  const otherHomes = [".t3", ".txcode-light"];
   if (
-    protectedFile(base, [".t3", ".txcode-light"]) ||
-    ["userdata", "dev"].some(
-      (part) =>
-        protectedFile(NodePath.join(base, part), [".t3", ".txcode-light"]) ||
-        protectedSet(NodePath.join(base, part, "statev2.sqlite"), [".t3", ".txcode-light"]),
-    )
+    protectedFile(base, otherHomes) ||
+    ["userdata", "dev"].some((part) => {
+      const directory = NodePath.join(base, part);
+      const file = NodePath.join(directory, "statev2.sqlite");
+      if (protectedFile(directory, otherHomes) || protectedSet(file, otherHomes)) return true;
+      // Only the in-place profile may use its own database and journals.
+      return (
+        directory !== ownData &&
+        suffixes.some((suffix) => matchesDatabase(resolve(file + suffix), ownData))
+      );
+    })
   ) {
     console.error("Refusing to use another app’s data. Choose a separate folder for Tx Code.");
     process.exit(78);
@@ -43,7 +50,6 @@ export function guardHome(input) {
 
 function protectedFile(file, names) {
   const target = resolve(NodePath.resolve(file));
-  const canonical = (path) => path.toLowerCase();
   for (const name of names) {
     const home = resolve(NodePath.join(NodeOS.homedir(), name));
     const data = resolve(NodePath.join(home, "userdata"));
@@ -54,14 +60,21 @@ function protectedFile(file, names) {
       )
         return true;
     }
-    for (const suffix of suffixes) {
-      const live = resolve(NodePath.join(data, "statev2.sqlite" + suffix));
-      if (canonical(target) === canonical(live)) return true;
-      const stat = NodeFS.statSync(live, { throwIfNoEntry: false, bigint: true });
-      if (!stat) continue;
-      const other = NodeFS.statSync(target, { throwIfNoEntry: false, bigint: true });
-      if (other?.ino === stat.ino && other.dev === stat.dev) return true;
-    }
+    if (matchesDatabase(target, data)) return true;
+  }
+  return false;
+}
+
+const canonical = (path) => path.toLowerCase();
+
+function matchesDatabase(target, data) {
+  for (const suffix of suffixes) {
+    const live = resolve(NodePath.join(data, "statev2.sqlite" + suffix));
+    if (canonical(target) === canonical(live)) return true;
+    const stat = NodeFS.statSync(live, { throwIfNoEntry: false, bigint: true });
+    if (!stat) continue;
+    const other = NodeFS.statSync(target, { throwIfNoEntry: false, bigint: true });
+    if (other?.ino === stat.ino && other.dev === stat.dev) return true;
   }
   return false;
 }
