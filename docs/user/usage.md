@@ -108,4 +108,6 @@ On macOS, a reader on the same subnet can fetch the same read-only JSON as the T
 
 In Tx Code’s default home, create `~/.txcode/usage-feed-lan` with mode `0600` under your own account. On the first line put the router’s LAN hardware address in colon-separated hex. Add one line per reader with an opaque ID (1–64 letters, digits, underscores or hyphens), one space and a unique, randomly generated 32-byte key encoded as 64 hex digits. Transfer the ID and key privately. The ID is visible during the handshake.
 
+One invalid line or a busy port 3771 leaves the local feed off for all readers.
+
 Remove a line to revoke access or delete the file to turn the listener off. Tx Code checks every five seconds and before sending data. The router address helps detect network changes, but another router can copy it. Keep keys private and never forward this port.
