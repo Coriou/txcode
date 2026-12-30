@@ -19,7 +19,10 @@ export const change = [
   ...[[desktop + "/app/DesktopStatePaths.ts", "import * as Option", "../../../../"], [server + "/os-jank.ts", "import * as HostProcess", "../../../"], [server + "/serviceLauncher.ts", "import * as NodeChildProcess", "../../../"]].map(([file, find, root]) => ({
     file, find, count: 1, put: `import { guardHome } from "${root}tx/protect.mjs";\n${find}`, why: "Guard the selected data folder"
   })),
-  { file: `${desktop}/app/DesktopStatePaths.ts`, find: 'return Option.getOrElse(normalizeConfiguredBaseDir(input.t3Home), () =>\n    input.joinPath(input.homeDirectory, ".t3"),\n  );', count: 1, put: 'return guardHome(Option.getOrElse(normalizeConfiguredBaseDir(input.t3Home), () => input.joinPath(input.homeDirectory, ".txcode")));', why: "Guard the desktop home" },
+  { file: `${desktop}/app/DesktopStatePaths.ts`, find: 'return input.joinPath(input.homeDirectory, ".t3");', count: 1, put: 'return guardHome(input.joinPath(input.homeDirectory, ".txcode"));', why: "Guard the default desktop home" },
+  ...["input.homeDirectory", "input.joinPath(input.homeDirectory, baseDir.slice(2))", "baseDir"].map((expression) => ({
+    file: `${desktop}/app/DesktopStatePaths.ts`, find: `return ${expression};`, count: 1, put: `return guardHome(${expression});`, why: "Guard the configured desktop home after expansion"
+  })),
   { file: `${server}/os-jank.ts`, find: 'return join(yield* HostProcess.HomeDirectory, ".t3");', count: 1, put: 'return guardHome(join(yield* HostProcess.HomeDirectory, ".txcode"));', why: "Guard the default launcher home" },
   { file: `${server}/os-jank.ts`, find: 'return resolve(yield* expandHomePath(raw.trim()));', count: 1, put: 'return guardHome(resolve(yield* expandHomePath(raw.trim())));', why: "Guard the selected launcher home" },
   { file: `${server}/cli/pair.ts`, find: 'bases.push(worktreeHome);', count: 1, put: 'bases.push(yield* resolveBaseDir(worktreeHome));', why: "Pairing also accepts a worktree home" },
@@ -115,6 +118,7 @@ export const guard =
   /(?<![\w)\]?.])\.t3(?![\w-])|\.t3-(?:data|home|profile|state|auth|config|v\d)|t3code-v\d|t3code:[\w:-]*(?:auth|session|sign-?in|token|key)|com\.t3tools/;
 // prettier-ignore
 export const guarded = [
+  { file: "apps/desktop/src/updates/DesktopUpdates.ts", lines: "1-4d99bea3", why: "Temporary suffix on a staged Squirrel install request, not a data folder" },
   { file: seed, lines: "7-efae7cc3", why: "Development database and its source" },
   { file: sqlite, lines: "2-eb96ac56", why: "Development database" },
   { file: "apps/web/src/cloud/dpop.ts", lines: "1-38f40af0", why: "Sign-in database" },

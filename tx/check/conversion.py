@@ -48,6 +48,11 @@ with closing(sqlite3.connect(db)) as c:
     q("insert into orchestration_command_receipts values ('legacy','thread',?,?,last_insert_rowid(),'accepted',null,'legacy')",(t,past))
     q("insert or replace into orchestration_v2_projection_metadata values ('event-log-prune-mark',1,(select max(sequence)-1 from orchestration_events),?)",(past,))
     c.commit()
+    retired = {
+        P + table: set(q(f"select {key} from {P}{table} where thread_id=?", (dead,)))
+        for table, key in [("checkpoints", "checkpoint_id"), ("checkpoint_scopes", "scope_id")]
+    }
+    assert all(retired.values())
     backup(work/"maintenance")
     for name in ("once","interval","fixed"):
         assert not one("select enabled from scheduled_tasks where task_id=?",name)["enabled"]
@@ -91,6 +96,7 @@ with closing(sqlite3.connect(db)) as c:
     add(1001,2**26,r"[orchard\.pear](file:///fruit) 桃園",True)
     add(1002,2**26+1,"fruit",tool="t3_widget_set")
     add(1003,2**26+2,"fruit",tool="t3_other")
+    add(1004,2**26+4,"Find `before\nold\\_東京\nafter`.")
     q("insert into orchestration_v2_turn_item_positions values(?,?,?)",(t,"removed",2**26+3))
     flags={}
     for k,typ in enumerate(("thread-content.purge","attachment.cleanup","terminal.cleanup","preview.cleanup","scheduled-tasks.cleanup","thread-title.generate","attachment.cleanup","attachment.cleanup")):
@@ -130,8 +136,18 @@ def migrate(path,fault=None):
     if fault=="full" and p.returncode and any(x in (p.stderr+p.stdout).lower() for x in ("sqlite_full","disk is full","database or disk is full","errcode: 13")): return
     if fault or p.returncode: raise RuntimeError(fault,p.returncode,p.stderr[-1000:])
 def compare():
-    assert head()==185 and rows("pragma_integrity_check")==[("ok",)] and not rows("pragma_foreign_key_check")
+    assert head()==191 and rows("pragma_integrity_check")==[("ok",)] and not rows("pragma_foreign_key_check")
     for table,(cols,expected) in baseline.items(): assert rows(table,cols)==expected,table
+    assert not rows("launch_notices")
+    assert rows(M,"search_text,cjk_bigrams","message_id='orchard1004'")==[(None,"東京")]
+    for table, suffix, columns in [
+        ("messages", "resuming", ["thread_id", "updated_at", "message_id"]),
+        ("subagents", "running_native", ["thread_id"]),
+        ("provider_threads", "session", ["provider_session_id", "provider_thread_id"]),
+        ("subagents", "provider_thread", ["provider_thread_id", "thread_id"]),
+        ("subagents", "id_thread", ["subagent_id", "thread_id"]),
+    ]:
+        assert [x[2] for x in q(f"pragma index_info({P}{table}_{suffix}_idx)")] == columns, suffix
     assert asset.read_bytes()==b"sample"
     assert set(rows("scheduled_tasks","gate_script,send_mode,last_run_queued,created_from_json"))=={(None,"queue",0,None)}
     assert rows("task_folders","base_branch")==[(None,)]*4 and rows("workflow_steps","message_id")==[(None,)]
@@ -209,5 +225,6 @@ def maintenance(root):
         return missing(before,after)
 control=maintenance(old)
 updated=maintenance(repo)
-assert control==updated
-print("Identical removed primary keys, unchanged live messages and sample file")
+assert not control.keys() & retired.keys()
+assert updated == {**control, **retired}, {k: len(v) for k,v in updated.items()}
+print("133 to 191 passed. Only extra losses were the deleted thread's checkpoint and scope IDs.")

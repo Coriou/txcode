@@ -120,7 +120,7 @@ async function seed(grouped = false) {
 }
 
 function saved() {
-  const path = NodePath.resolve(root, ".txcode-light/userdata/statev2.sqlite");
+  const path = NodePath.resolve(root, ".txcode/userdata/statev2.sqlite");
   const db = new NodeSqlite.DatabaseSync(path, { readOnly: true });
   try {
     const threads = db
@@ -266,7 +266,7 @@ try {
   });
   for (const folders of [true, false]) {
     root = env.HOME = NodeFS.mkdtempSync(NodePath.resolve(process.env.RUNNER_TEMP, "group-"));
-    const data = NodePath.join(root, ".txcode-light/userdata");
+    const data = NodePath.join(root, ".txcode/userdata");
     NodeFS.mkdirSync(data, { recursive: true });
     NodeFS.writeFileSync(NodePath.join(data, "settings.json"), '{"threadGroupsEnabled":true}');
     await serve(async () => {

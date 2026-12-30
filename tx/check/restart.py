@@ -4,7 +4,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 assert __debug__ and os.environ["RUNNER_ENVIRONMENT"] == "github-hosted"
-assert os.environ["GITHUB_REPOSITORY"] == "Coriou/txcode" and os.environ["GITHUB_REF"] == "refs/heads/tx/way-c"
+assert os.environ["GITHUB_REPOSITORY"] == "Coriou/txcode" and os.environ["GITHUB_REF"] == "refs/heads/tx/way-c-20261230-checks"
 work = Path(os.environ["RUNNER_TEMP"])
 repo, old = Path.cwd(), work/"previous"
 home, project, other = work/"user", work/"fruit", work/"garden"
