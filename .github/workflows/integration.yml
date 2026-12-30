@@ -5,7 +5,7 @@ on:
 permissions: {}
 env:
   VERSION: 0.1.19
-  TARGET: 891eec73d506889fc648ae7b092a112eb2e33735
+  TARGET: 1b42d879c111008c455a2284a000c76b8b963827
   UPSTREAM: 1f9a4589f41fcaa452ed8f48c5dc9e78b937d24e
   VITEST_MAX_WORKERS: "2"
 
@@ -72,7 +72,7 @@ jobs:
       - name: Compare fork changes against the nightly
         if: matrix.job == 'changed'
         run: |
-          git fetch -q --no-tags --filter=blob:none --deepen=1 origin "$TARGET"
+          git fetch -q --no-tags --filter=blob:none --deepen=4 origin "$TARGET"
           vp run check:changed "$UPSTREAM" --concurrency 2 --compact
       - name: Check types, style, unused code and translations
         if: matrix.job == 'check'
@@ -147,7 +147,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel]
+        os: [macos-26-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
