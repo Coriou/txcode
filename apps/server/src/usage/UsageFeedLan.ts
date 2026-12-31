@@ -8,6 +8,8 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTimers from "node:timers";
 
+import * as CoolifyFeed from "./CoolifyFeed.ts";
+
 const privateV4 = (host: string) =>
   NodeNet.isIPv4(host) && /^(?:10\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.)/.test(host);
 
@@ -81,9 +83,10 @@ const currentNetwork = async (router: string) => {
 
 export const make = (
   baseDir: string,
-  read: (signal: AbortSignal) => Promise<unknown>,
+  read: (signal: AbortSignal) => Promise<object>,
   network = currentNetwork,
   port = 3771,
+  coolify = CoolifyFeed.make(baseDir),
 ) => {
   const path = NodePath.join(baseDir, "usage-feed-lan");
   let active: { text: string; cidr: string; server: NodeHttps.Server } | undefined;
@@ -109,7 +112,10 @@ export const make = (
   const refresh = async () => {
     const next = await snapshot();
     if (closed) return;
-    if (next && active?.text === next.text && active.cidr === next.cidr) return active.server;
+    if (next && active?.text === next.text && active.cidr === next.cidr) {
+      void coolify.refresh();
+      return active.server;
+    }
     stop();
     if (!next) return;
     const [host, prefix] = next.cidr.split("/");
@@ -172,8 +178,11 @@ export const make = (
       };
       const serve = async () => {
         if (!(await allowed())) return response.destroy();
-        const body = JSON.stringify(await read(controller.signal));
+        coolify.requested();
+        const usage = await read(controller.signal);
         if (!(await allowed())) return response.destroy();
+        const snapshot = coolify.read();
+        const body = JSON.stringify(snapshot ? { ...usage, coolify: snapshot } : usage);
         response.setHeader("content-type", "application/json");
         response.setHeader("cache-control", "no-store");
         response.setHeader("connection", "close");
@@ -191,6 +200,7 @@ export const make = (
     refresh,
     close: () => {
       closed = true;
+      coolify.close();
       stop();
     },
   };
