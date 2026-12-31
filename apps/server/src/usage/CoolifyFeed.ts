@@ -122,41 +122,47 @@ export function make(baseDir: string, keychain = password, clock = Date.now, ca?
     const instances = config.instances.map((instance) => {
       const ids = instance.machines.flatMap((machine) => machine.ids);
       const data: Observations = new Map();
-      let cursor = 0;
       let failures = 0;
       const poll = async () => {
         const { origin, account } = instance;
         if (denied.has(origin) || (next.get(origin) ?? 0) > clock()) return;
         next.set(origin, clock() + minute);
-        const id = ids[cursor++ % ids.length]!;
+        // A single deadline and credential lookup cover the whole sequential round.
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
+        let completed = 0;
         let reply: Reply = { status: 0 };
         try {
           const token = await keychain(config.service, account, signal);
-          if (!signal.aborted && /^[\x21-\x7e]{1,4096}$/.test(token))
-            reply = await get(
-              new URL("/api/v1/servers/" + id + "?resources=true", origin),
-              token,
-              signal,
-              ca,
-            );
+          if (/^[\x21-\x7e]{1,4096}$/.test(token)) {
+            for (const id of ids) {
+              if (signal.aborted) break;
+              reply = await get(
+                new URL("/api/v1/servers/" + id + "?resources=true", origin),
+                token,
+                signal,
+                ca,
+              );
+              const reading = observe(reply.value, id, Math.floor(clock() / 1000), token);
+              if (!reading) break;
+              data.set(id, reading);
+              completed++;
+            }
+          }
         } catch {
           // No native errors, upstream text or child output leave this boundary.
         }
         if (controller.signal.aborted) return;
-        const now = clock();
-        const reading = observe(reply.value, id, Math.floor(now / 1000));
-        if (reading) {
+        if (completed === ids.length) {
           failures = 0;
-          data.set(id, reading);
-        } else {
-          failures = Math.min(failures + 1, 4);
-          if (reply.status === 401 || reply.status === 403) denied.add(origin);
-          for (const [key, old] of data) {
-            if (denied.has(origin) || key === id) old.partial = true;
-          }
+          return;
         }
-        next.set(origin, now + Math.max(minute * 2 ** failures, reply.retry ?? 0));
+        failures = Math.min(failures + 1, 4);
+        if (reply.status === 401 || reply.status === 403) denied.add(origin);
+        for (const id of denied.has(origin) ? ids : ids.slice(completed)) {
+          const old = data.get(id);
+          if (old) old.partial = true;
+        }
+        next.set(origin, clock() + Math.max(minute * 2 ** failures, reply.retry ?? 0));
       };
       return { data, poll };
     });

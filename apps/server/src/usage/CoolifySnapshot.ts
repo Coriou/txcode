@@ -3,14 +3,16 @@ const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const id = (value: unknown): value is string =>
   typeof value === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value);
-const label = (value: unknown): value is string =>
-  typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9 _-]{0,23}$/.test(value);
+const name = (value: unknown): value is string =>
+  typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9 _-]*$/.test(value);
+const label = (value: unknown): value is string => name(value) && value.length <= 24;
 
 type Machine = {
   label: string;
   ids: string[];
   labels: Map<string, string>;
-  inventory: Map<string, string>;
+  stopped: Set<string>;
+  inventory: Map<string, { ordinal: number; label: string }>;
 };
 type Instance = { origin: string; account: string; machines: Machine[] };
 
@@ -67,14 +69,22 @@ export function configuration(input: unknown) {
           labels.set(key, value);
         }
       }
-      machines.push({ label: m.label, ids, labels, inventory: new Map() });
+      const stopped = new Set<string>();
+      if (m.stopped !== undefined) {
+        if (!Array.isArray(m.stopped)) return;
+        for (const key of m.stopped) {
+          if (!id(key) || stopped.has(key)) return;
+          stopped.add(key);
+        }
+      }
+      machines.push({ label: m.label, ids, labels, stopped, inventory: new Map() });
     }
     instances.push({ origin: item.origin, account: item.account, machines });
   }
   return { service: input.service, instances };
 }
 
-const order = ["down", "warn", "unhealthy", "old", "wait", "?", "run", "ok"] as const;
+const order = ["down", "warn", "unhealthy", "old", "wait", "?", "run", "ok", "off"] as const;
 type State = (typeof order)[number];
 const severity = (a: State, b: State) => order.indexOf(a) - order.indexOf(b);
 const worst = (a: State, b: State) => (severity(a, b) <= 0 ? a : b);
@@ -155,15 +165,21 @@ function heartbeat(stamp: unknown, now: number) {
     return time / 1000;
 }
 
+type Row = { state: State; label: string | undefined };
 type Observation = {
   at: number;
   state: State;
-  rows: Map<string, State>;
+  rows: Map<string, Row>;
   partial: boolean;
 };
 
 // GET /servers/{uuid}?resources=true includes settings, heartbeat and the inventory together.
-export function observe(raw: unknown, uuid: string, now: number): Observation | undefined {
+export function observe(
+  raw: unknown,
+  uuid: string,
+  now: number,
+  token?: string,
+): Observation | undefined {
   if (
     !record(raw) ||
     raw.uuid !== uuid ||
@@ -172,7 +188,7 @@ export function observe(raw: unknown, uuid: string, now: number): Observation | 
     raw.resources.length > 256
   )
     return;
-  const rows = new Map<string, State>();
+  const rows = new Map<string, Row>();
   let partial = false;
   for (const row of raw.resources) {
     if (!record(row) || !id(row.uuid) || !id(row.type)) {
@@ -187,14 +203,18 @@ export function observe(raw: unknown, uuid: string, now: number): Observation | 
     const key = kind + ":" + row.uuid;
     const state = resourceState(row.status);
     if (rows.has(key) || state === "?") partial = true;
-    rows.set(key, worst(state, rows.get(key) ?? "ok"));
+    // Validate the full name before clipping. Discard reflected credentials even if label-safe.
+    const display =
+      name(row.name) && !(token && row.name.includes(token)) ? row.name.slice(0, 24) : undefined;
+    const previous = rows.get(key);
+    if (!previous || severity(state, previous.state) < 0) rows.set(key, { state, label: display });
   }
   const state = serverState(raw.ip, raw.settings);
   const at = heartbeat(raw.sentinel_updated_at, now);
   // A read with no heartbeat can establish a failure but never good health.
   // Age that failure from the read, even when later polls cannot refresh it.
   if (at === undefined) {
-    for (const [key, status] of rows) rows.set(key, worst(status, "?"));
+    for (const row of rows.values()) row.state = worst(row.state, "?");
     return { at: now, state: worst(state, "?"), rows, partial: true };
   }
   return { at, state, rows, partial: partial || state === "?" };
@@ -216,7 +236,7 @@ export function compact(
       let state: State = "ok";
       let incomplete = false;
       let age: number | null = null;
-      const merged = new Map<string, State>();
+      const merged = new Map<string, Row>();
       for (const key of machine.ids) {
         const entry = observations[index]?.get(key);
         if (!entry || entry.partial) incomplete = true;
@@ -226,26 +246,32 @@ export function compact(
         if (freshness !== "ok") incomplete = true;
         state = worst(state, worst(entry?.state ?? "?", freshness));
         if (!entry) continue;
-        for (const [id, status] of entry.rows)
-          merged.set(id, worst(merged.get(id) ?? "ok", worst(status, freshness)));
+        for (const [id, row] of entry.rows) {
+          const status =
+            row.state === "down" && machine.stopped.has(id.slice(2))
+              ? "off"
+              : worst(row.state, freshness);
+          const previous = merged.get(id);
+          if (!previous || severity(status, previous.state) < 0)
+            merged.set(id, { state: status, label: row.label });
+        }
       }
-      // Never use upstream names. Keep a bounded, per-configuration baseline across shorter replies.
-      for (const key of machine.inventory.keys()) {
+      // A missing resource keeps its last display label, never its previous health.
+      for (const [key, item] of machine.inventory) {
         if (!merged.has(key)) {
-          merged.set(key, "?");
+          merged.set(key, { state: "?", label: item.label });
           incomplete = true;
         }
       }
-      for (const [key, status] of merged) {
+      for (const [key, row] of merged) {
         const kind = key[0]!;
-        let name = machine.inventory.get(key);
-        if (!name) {
-          const prefix = kind === "a" ? "App" : kind === "s" ? "Service" : "Database";
-          name = machine.labels.get(key.slice(2)) ?? prefix + " " + (machine.inventory.size + 1);
-          if (machine.inventory.size < 512) machine.inventory.set(key, name);
-          else incomplete = true;
-        }
-        resources.push([hosts.length, kind, name, status, null, null]);
+        const ordinal = machine.inventory.get(key)?.ordinal ?? machine.inventory.size + 1;
+        const prefix = kind === "a" ? "App" : kind === "s" ? "Service" : "Database";
+        const display = machine.labels.get(key.slice(2)) ?? row.label ?? prefix + " " + ordinal;
+        if (machine.inventory.has(key) || machine.inventory.size < 512)
+          machine.inventory.set(key, { ordinal, label: display });
+        else incomplete = true;
+        resources.push([hosts.length, kind, display, row.state, null, null]);
       }
       if (incomplete) partial = true;
       hosts.push([
