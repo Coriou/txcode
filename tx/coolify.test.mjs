@@ -18,7 +18,7 @@ const marker = "PrivateMarker";
 const app = (uuid, status = "running:healthy") => ({
   uuid,
   type: "application",
-  name: marker,
+  name: "invalid.name",
   status,
 });
 const server = (uuid, resources = [], age = 12) => ({
@@ -38,31 +38,83 @@ const convert = (instances, ...records) =>
   compact(now, instances, [new Map(records.map((row) => [row.uuid, observe(row, row.uuid, now)]))]);
 const read = (row) => convert(setup(machine), row);
 
+NodeTest.test("private labels win and inherited keys cannot supply labels", () => {
+  const source = server("one", [
+    { ...app("web"), name: marker, fqdn: marker, environment_variables: [{ value: marker }] },
+    { ...app("db", "exited:unhealthy"), type: "standalone-postgresql", password: marker },
+    { ...app("svc", "degraded:healthy"), type: "service", docker_compose: marker },
+    app("__proto__"),
+    app("constructor"),
+  ]);
+  const result = read(source);
+  NodeAssert.deepEqual(result, {
+    v: 1,
+    at: now,
+    partial: false,
+    hosts: [["Blue", "ok", 12, null, null, null, null, 0]],
+    resources: [
+      [0, "d", "Store", "down", null, null],
+      [0, "s", "Tools", "warn", null, null],
+      [0, "a", "App 4", "ok", null, null],
+      [0, "a", "App 5", "ok", null, null],
+      [0, "a", "Site", "ok", null, null],
+    ],
+  });
+  NodeAssert.ok(!JSON.stringify(result).includes(marker));
+});
+
 NodeTest.test(
-  "only local labels pass through, even for simple ASCII names and inherited keys",
+  "only whole label-safe names are clipped, with stable fallbacks after renames",
   () => {
-    const source = server("one", [
-      { ...app("web"), fqdn: marker, environment_variables: [{ value: marker }] },
-      { ...app("db", "exited:unhealthy"), type: "standalone-postgresql", password: marker },
-      { ...app("svc", "degraded:healthy"), type: "service", docker_compose: marker },
-      app("__proto__"),
-      app("constructor"),
+    const instances = setup(machine);
+    const prefix = "A".repeat(24);
+    for (const [name, expected] of [
+      ["My API_1-2", "My API_1-2"],
+      [prefix + "A", prefix],
+      [prefix + ".invalid", "App 1"],
+      [prefix + "\n", "App 1"],
+      ["_bad", "App 1"],
+      ["é", "App 1"],
+      [null, "App 1"],
+      [["ok"], "App 1"],
+      ["Renamed", "Renamed"],
+    ]) {
+      const row = { ...app("other", "exited"), name };
+      NodeAssert.equal(convert(instances, server("one", [row])).resources[0][2], expected);
+    }
+    NodeAssert.deepEqual(convert(instances, server("one")).resources[0].slice(2, 4), [
+      "Renamed",
+      "?",
     ]);
-    const result = read(source);
-    NodeAssert.deepEqual(result, {
-      v: 1,
-      at: now,
-      partial: false,
-      hosts: [["Blue", "ok", 12, null, null, null, null, 0]],
-      resources: [
-        [0, "d", "Store", "down", null, null],
-        [0, "s", "Tools", "warn", null, null],
-        [0, "a", "App 4", "ok", null, null],
-        [0, "a", "App 5", "ok", null, null],
-        [0, "a", "Site", "ok", null, null],
-      ],
-    });
-    NodeAssert.ok(!JSON.stringify(result).includes(marker));
+  },
+);
+
+NodeTest.test(
+  "only listed terminal states are off, sorted last, and scoped to their machine",
+  () => {
+    const instances = setup(
+      { ...machine, ids: ["one", "alias"], stopped: ["web", "db", "svc", "mixed", "run", "sick"] },
+      { label: "Green", ids: ["other"] },
+    );
+    const result = convert(
+      instances,
+      server("one", [
+        app("web", "exited:unhealthy"),
+        app("db", "dead"),
+        app("svc", "stopped"),
+        app("mixed", "exited"),
+        app("run", "running"),
+        app("sick", "running:unhealthy"),
+      ]),
+      server("alias", [app("mixed")]),
+      server("other", [app("web", "exited")]),
+    );
+    NodeAssert.deepEqual(
+      result.resources.map((r) => r[3]),
+      ["down", "unhealthy", "run", "ok", "off", "off", "off"],
+    );
+    NodeAssert.equal(result.resources[0][0], 1);
+    NodeAssert.equal(result.partial, false);
   },
 );
 
@@ -185,6 +237,9 @@ NodeTest.test(
   () => {
     for (const machines of [
       [machine, machine],
+      ...[null, "web", ["web", "web"], ["invalid/id"], [{}]].map((stopped) => [
+        { ...machine, stopped },
+      ]),
       [machine, { ...machine, label: "Green" }],
       [{ ...machine, ids: [] }],
       [{ ...machine, ids: ["../etc"] }],
@@ -292,10 +347,14 @@ async function fixture(t) {
     advance: (seconds) => {
       ms += seconds * 1000;
     },
-    write: async (m = machine) =>
-      NodeFSP.writeFile(file, JSON.stringify(config({ ...instance, origin, machines: [m] })), {
-        mode: 0o600,
-      }),
+    write: async (m = machine, ...others) =>
+      NodeFSP.writeFile(
+        file,
+        JSON.stringify(config({ ...instance, origin, machines: [m, ...others] })),
+        {
+          mode: 0o600,
+        },
+      ),
     answer: (req, res) =>
       res.end(
         JSON.stringify({
@@ -326,7 +385,7 @@ async function fixture(t) {
 }
 
 NodeTest.test(
-  "private regular files only, no reads without demand, rotate once per minute and stop when idle",
+  "private regular files only, no reads without demand, one round per minute and stop when idle",
   async (t) => {
     const f = await fixture(t);
     NodeAssert.equal(await f.ask(), undefined);
@@ -341,7 +400,7 @@ NodeTest.test(
     f.advance(300);
     await f.feed.refresh();
     NodeAssert.equal(f.keys, 0);
-    NodeAssert.equal((await f.ask()).partial, true);
+    NodeAssert.equal((await f.ask()).partial, false);
     f.advance(59);
     await Promise.all([f.ask(), f.ask()]);
     NodeAssert.equal(f.keys, 1);
@@ -349,10 +408,8 @@ NodeTest.test(
     const result = await f.ask();
     NodeAssert.equal(result.partial, false);
     NodeAssert.equal(result.resources[0][3], "down");
-    NodeAssert.deepEqual(f.requests, [
-      "/api/v1/servers/one?resources=true",
-      "/api/v1/servers/two?resources=true",
-    ]);
+    const round = ["/api/v1/servers/one?resources=true", "/api/v1/servers/two?resources=true"];
+    NodeAssert.deepEqual(f.requests, [...round, ...round]);
     f.advance(300);
     await f.feed.refresh();
     NodeAssert.equal(f.keys, 2);
@@ -361,11 +418,51 @@ NodeTest.test(
   },
 );
 
+for (const status of [401, 403, 429, 0]) {
+  NodeTest.test(
+    "sequential round stops at second record on " + (status || "disconnect"),
+    async (t) => {
+      const f = await fixture(t);
+      await f.write({ ...machine, ids: ["one", "alias"] }, { label: "Green", ids: ["two"] });
+      const answer = f.answer;
+      let active = false;
+      f.answer = (req, res) => {
+        NodeAssert.equal(active, false);
+        active = true;
+        setTimeout(() => {
+          active = false;
+          if (!req.url.includes("/alias?")) answer(req, res);
+          else if (status) res.writeHead(status).end();
+          else res.destroy();
+        }, 10);
+      };
+      const result = await f.ask();
+      NodeAssert.equal(result.partial, true);
+      const first = ["/api/v1/servers/one?resources=true", "/api/v1/servers/alias?resources=true"];
+      NodeAssert.deepEqual(f.requests, first);
+      f.advance(status === 401 || status === 403 ? 3600 : 119);
+      await f.ask();
+      NodeAssert.equal(f.keys, 1);
+      if (status === 401 || status === 403) return;
+      f.advance(1);
+      await f.ask();
+      NodeAssert.deepEqual(f.requests, [...first, ...first]);
+      f.advance(239);
+      await f.ask();
+      NodeAssert.equal(f.keys, 2);
+      f.answer = answer;
+      f.advance(1);
+      NodeAssert.equal((await f.ask()).partial, false);
+      NodeAssert.deepEqual(f.requests.slice(4), [...first, "/api/v1/servers/two?resources=true"]);
+    },
+  );
+}
+
 NodeTest.test(
   "reject untrusted certificates, redirects, oversized and hostile answers, including reflected tokens",
   async (t) => {
     const f = await fixture(t);
-    await f.write();
+    await f.write({ ...machine, labels: {} });
     const untrusted = CoolifyFeed.make(f.base, f.keychain, f.clock);
     untrusted.requested();
     await untrusted.refresh();
@@ -394,7 +491,8 @@ NodeTest.test(
     f.answer = original;
     const result = await f.ask();
     NodeAssert.equal(result.hosts[0][1], "ok");
-    NodeAssert.ok(!JSON.stringify(result).includes(f.token));
+    NodeAssert.equal(result.resources[0][2], "App 1");
+    NodeAssert.ok(!JSON.stringify(result).includes(f.token.slice(0, 24)));
   },
 );
 
