@@ -130,11 +130,13 @@ NodeTest.test("a fresh reply cannot renew an old or impossible heartbeat or hide
     null,
     undefined,
     "2027-02-31 00:00:00",
+    "1970-01-01 00:00:00",
+    "1960-01-01 00:00:00",
     server("one", [], -1).sentinel_updated_at,
     "bad",
   ]) {
     const result = read({ ...source, sentinel_updated_at: stamp });
-    NodeAssert.deepEqual(result.hosts[0].slice(1, 3), ["?", null]);
+    NodeAssert.deepEqual(result.hosts[0].slice(1, 3), ["?", 0]);
     NodeAssert.deepEqual(
       result.resources.map((r) => r[3]),
       ["down", "?"],
@@ -151,7 +153,7 @@ NodeTest.test("distinguish startup, unmonitored, unhealthy and exited resources"
     ["running:healthy:excluded", "?"],
     ["running:unknown", "run"],
     ["running", "run"],
-    ["running:unhealthy", "warn"],
+    ["running:unhealthy", "unhealthy"],
     ["running:starting", "wait"],
     ["created:unknown", "wait"],
     ["starting:unhealthy", "wait"],
@@ -411,6 +413,9 @@ NodeTest.test(
       f.answer = (_, res) => res.writeHead(status).end();
       const before = f.keys;
       await f.ask();
+      await NodeFSP.rename(f.file, f.file + ".away");
+      NodeAssert.equal(await f.ask(), undefined);
+      await NodeFSP.rename(f.file + ".away", f.file);
       f.advance(3600);
       await f.ask();
       NodeAssert.equal(f.keys, before + 1);
@@ -438,9 +443,10 @@ NodeTest.test(
       "02:00:00:00:00:01\n" + identity + " " + psk.toString("hex"),
       { mode: 0o600 },
     );
+    let usage = { version: 1 };
     const lan = Lan.make(
       f.base,
-      async () => ({ version: 1 }),
+      async () => usage,
       async () => host + "/8",
       0,
       f.feed,
@@ -476,8 +482,28 @@ NodeTest.test(
     const body = await read();
     NodeAssert.equal(body.coolify.resources[0][3], "down");
     NodeAssert.equal(body.version, 1);
+    usage = { version: 1, pad: "é".repeat(131050) };
+    const nearLimit = await read();
+    NodeAssert.equal(nearLimit.coolify, undefined);
+    NodeAssert.equal(nearLimit.pad.length, usage.pad.length);
+    usage = { version: 1 };
     await NodeFSP.unlink(f.file);
     NodeAssert.deepEqual(await read(), { version: 1 });
     NodeAssert.ok(!logs.join("").includes(f.token));
   },
 );
+
+NodeTest.test("a failed refresh cannot renew a cached outage without a heartbeat", async (t) => {
+  const f = await fixture(t);
+  await f.write();
+  const down = server("one", [app("web")]);
+  down.settings.is_reachable = false;
+  delete down.sentinel_updated_at;
+  f.answer = (_, res) => res.end(JSON.stringify(down));
+  NodeAssert.deepEqual((await f.ask()).hosts[0].slice(1, 3), ["down", 0]);
+  f.advance(3600);
+  f.answer = (_, res) => res.writeHead(503).end();
+  const result = await f.ask();
+  NodeAssert.deepEqual(result.hosts[0].slice(1, 3), ["down", 3600]);
+  NodeAssert.equal(result.resources[0][3], "old");
+});

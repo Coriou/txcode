@@ -109,6 +109,9 @@ export function make(baseDir: string, keychain = password, clock = Date.now, ca?
   const path = NodePath.join(baseDir, "usage-feed-coolify.json");
   const next = new Map<string, number>();
   let active: ReturnType<typeof start> | undefined;
+  // Keep denials through transient read failures, but only for the same file revision.
+  const denied = new Set<string>();
+  let lastFile: { revision: string; text: string } | undefined;
   let readerUntil = 0;
   let ready = false;
   let closed = false;
@@ -121,10 +124,9 @@ export function make(baseDir: string, keychain = password, clock = Date.now, ca?
       const data: Observations = new Map();
       let cursor = 0;
       let failures = 0;
-      let denied = false;
       const poll = async () => {
         const { origin, account } = instance;
-        if (denied || (next.get(origin) ?? 0) > clock()) return;
+        if (denied.has(origin) || (next.get(origin) ?? 0) > clock()) return;
         next.set(origin, clock() + minute);
         const id = ids[cursor++ % ids.length]!;
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
@@ -141,6 +143,7 @@ export function make(baseDir: string, keychain = password, clock = Date.now, ca?
         } catch {
           // No native errors, upstream text or child output leave this boundary.
         }
+        if (controller.signal.aborted) return;
         const now = clock();
         const reading = observe(reply.value, id, Math.floor(now / 1000));
         if (reading) {
@@ -148,9 +151,9 @@ export function make(baseDir: string, keychain = password, clock = Date.now, ca?
           data.set(id, reading);
         } else {
           failures = Math.min(failures + 1, 4);
-          if (reply.status === 401 || reply.status === 403) denied = true;
+          if (reply.status === 401 || reply.status === 403) denied.add(origin);
           for (const [key, old] of data) {
-            if (denied || key === id) old.partial = true;
+            if (denied.has(origin) || key === id) old.partial = true;
           }
         }
         next.set(origin, now + Math.max(minute * 2 ** failures, reply.retry ?? 0));
@@ -187,6 +190,8 @@ export function make(baseDir: string, keychain = password, clock = Date.now, ca?
       if (!file) return;
       const config = configuration(JSON.parse(file.text));
       if (!config) return;
+      if (lastFile?.revision !== file.revision || lastFile.text !== file.text) denied.clear();
+      lastFile = file;
       active = start(config, file);
     }
     ready = true;
