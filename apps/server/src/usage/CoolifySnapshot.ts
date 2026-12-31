@@ -74,7 +74,7 @@ export function configuration(input: unknown) {
   return { service: input.service, instances };
 }
 
-const order = ["down", "warn", "old", "wait", "?", "run", "ok"] as const;
+const order = ["down", "warn", "unhealthy", "old", "wait", "?", "run", "ok"] as const;
 type State = (typeof order)[number];
 const severity = (a: State, b: State) => order.indexOf(a) - order.indexOf(b);
 const worst = (a: State, b: State) => (severity(a, b) <= 0 ? a : b);
@@ -120,7 +120,7 @@ function resourceState(status: unknown): State {
     case "stopping":
       return "wait";
     case "running":
-      return health === "healthy" ? "ok" : health === "unhealthy" ? "warn" : "run";
+      return health === "healthy" ? "ok" : health === "unhealthy" ? "unhealthy" : "run";
     default:
       return "?";
   }
@@ -151,16 +151,12 @@ function heartbeat(stamp: unknown, now: number) {
     return;
   const utc = stamp.slice(0, 19).replace(" ", "T");
   const time = Date.parse(utc + "Z");
-  if (
-    Number.isFinite(time) &&
-    time <= now * 1000 &&
-    new Date(time).toISOString().slice(0, 19) === utc
-  )
+  if (time > 0 && time <= now * 1000 && new Date(time).toISOString().slice(0, 19) === utc)
     return time / 1000;
 }
 
 type Observation = {
-  at: number | undefined;
+  at: number;
   state: State;
   rows: Map<string, State>;
   partial: boolean;
@@ -195,7 +191,13 @@ export function observe(raw: unknown, uuid: string, now: number): Observation | 
   }
   const state = serverState(raw.ip, raw.settings);
   const at = heartbeat(raw.sentinel_updated_at, now);
-  return { at, state, rows, partial: partial || state === "?" || at === undefined };
+  // A read with no heartbeat can establish a failure but never good health.
+  // Age that failure from the read, even when later polls cannot refresh it.
+  if (at === undefined) {
+    for (const [key, status] of rows) rows.set(key, worst(status, "?"));
+    return { at: now, state: worst(state, "?"), rows, partial: true };
+  }
+  return { at, state, rows, partial: partial || state === "?" };
 }
 
 type Host = [string, State, number | null, null, null, null, null, number];
@@ -218,7 +220,7 @@ export function compact(
       for (const key of machine.ids) {
         const entry = observations[index]?.get(key);
         if (!entry || entry.partial) incomplete = true;
-        const seconds = entry?.at !== undefined && entry.at <= now ? now - entry.at : null;
+        const seconds = entry && entry.at <= now ? now - entry.at : null;
         if (seconds !== null) age = Math.max(seconds, age ?? 0);
         const freshness = seconds === null ? "?" : seconds > 300 ? "old" : "ok";
         if (freshness !== "ok") incomplete = true;

@@ -182,7 +182,9 @@ export const make = (
         const usage = await read(controller.signal);
         if (!(await allowed())) return response.destroy();
         const snapshot = coolify.read();
-        const body = JSON.stringify(snapshot ? { ...usage, coolify: snapshot } : usage);
+        let body = JSON.stringify(snapshot ? { ...usage, coolify: snapshot } : usage);
+        // Keep the optional inventory inside the reader's existing total body limit.
+        if (snapshot && Buffer.byteLength(body) > 256 * 1024) body = JSON.stringify(usage);
         response.setHeader("content-type", "application/json");
         response.setHeader("cache-control", "no-store");
         response.setHeader("connection", "close");
