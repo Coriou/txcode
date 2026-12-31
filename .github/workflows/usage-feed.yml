@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  TARGET: 98d6cb3c30506cc0d19a4f76269a1a9a14e42dbc
+  TARGET: da3293b3a1fbfa8ba13d454ab42b5e0fd7622a81
   BASE: 2963057c852cdccbb3efd4ea2419732e1c683125
   VITEST_MAX_WORKERS: "2"
 
@@ -26,10 +26,10 @@ jobs:
           git init -q
           git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
           git sparse-checkout set --no-cone '/*' '!/.repos/' '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
-          git fetch -q --no-tags --filter=blob:none --depth=3 origin "$TARGET"
+          git fetch -q --no-tags --filter=blob:none --depth=4 origin "$TARGET"
           git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$TARGET"
-          test "$(git rev-parse HEAD~2)" = "$BASE"
+          test "$(git rev-parse HEAD~3)" = "$BASE"
           git rev-parse HEAD
       - name: Install system libraries
         if: matrix.job == 'changed'
@@ -106,7 +106,7 @@ jobs:
                 Effect.map(HttpServerResponse.toWeb),
                 Effect.flatMap((res) => Effect.promise(() => res.text())),
               );
-              const expected = yield* get(frozen);
+              const expected = yield* get(frozen.tailnet);
               assert.equal(JSON.parse(expected).days.length, 90);
               assert.equal(yield* get(tailnet), expected);
               const run = Effect.runPromiseWith(yield* Effect.context<never>());

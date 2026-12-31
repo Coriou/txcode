@@ -213,13 +213,13 @@ export function compact(
     for (const machine of instance.machines) {
       let state: State = "ok";
       let incomplete = false;
-      let age: number | null = 0;
+      let age: number | null = null;
       const merged = new Map<string, State>();
       for (const key of machine.ids) {
         const entry = observations[index]?.get(key);
         if (!entry || entry.partial) incomplete = true;
         const seconds = entry?.at !== undefined && entry.at <= now ? now - entry.at : null;
-        age = seconds === null || age === null ? null : Math.max(seconds, age);
+        if (seconds !== null) age = Math.max(seconds, age ?? 0);
         const freshness = seconds === null ? "?" : seconds > 300 ? "old" : "ok";
         if (freshness !== "ok") incomplete = true;
         state = worst(state, worst(entry?.state ?? "?", freshness));
