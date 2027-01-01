@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  TARGET: 00c31f3b61c810e924246a9de758636e00fac90c
+  TARGET: 607046131ff9e5ef9daa77fddfec4a00b7aee3bc
   BASE: 2963057c852cdccbb3efd4ea2419732e1c683125
   VITEST_MAX_WORKERS: "2"
 
@@ -26,10 +26,10 @@ jobs:
           git init -q
           git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
           git sparse-checkout set --no-cone '/*' '!/.repos/' '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
-          git fetch -q --no-tags --filter=blob:none --depth=9 origin "$TARGET"
+          git fetch -q --no-tags --filter=blob:none --depth=10 origin "$TARGET"
           git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$TARGET"
-          test "$(git rev-parse HEAD~8)" = "$BASE"
+          test "$(git rev-parse HEAD~9)" = "$BASE"
           git rev-parse HEAD
       - name: Install system libraries
         if: matrix.job == 'changed'
