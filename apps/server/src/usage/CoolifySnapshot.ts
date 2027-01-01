@@ -15,7 +15,7 @@ type Machine = {
   stopped: Set<string>;
   inventory: Map<string, { ordinal: number; label: string }>;
   figures: Target | undefined;
-  sample?: Sample;
+  sample?: Sample | undefined;
 };
 type Instance = { origin: string; account: string; machines: Machine[] };
 
