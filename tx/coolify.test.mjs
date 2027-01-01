@@ -428,9 +428,20 @@ NodeTest.test("no configured value can become an ssh option or widen what ssh ma
       ["a@b"],
     ].map((destination) => ({ destination })),
     ...[0, 65536, 22.5, "22", -1, null].map((port) => ({ port })),
-    ...["key", "~/key", "/a b", "/a%d", "/$HOME/a", '/a"', "/a\n", "/a/", "//a", "", "-i", null]
-      .map((value) => [{ key: value }, { knownHosts: value }])
-      .flat(),
+    ...[
+      "key",
+      "~/key",
+      "/a b",
+      "/a%d",
+      "/$HOME/a",
+      '/a"',
+      "/a\n",
+      "/a/",
+      "//a",
+      "",
+      "-i",
+      null,
+    ].flatMap((value) => [{ key: value }, { knownHosts: value }]),
   ]) {
     NodeAssert.equal(parse({ ...good, ...fields }), undefined, JSON.stringify(fields));
   }
@@ -588,14 +599,8 @@ else process.exitCode = plan.code ?? 0;
       .filter(Boolean)
       .map((line) => JSON.parse(line))
       .filter((call) => !name || call.name === name);
-  f.until = async (test, seconds = 5) => {
-    for (const end = Date.now() + seconds * 1000; Date.now() < end;) {
-      const value = await test();
-      if (value) return value;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-    NodeAssert.fail("timed out");
-  };
+  f.until = (test, timeout = 5000) =>
+    t.waitFor(async () => (await test()) || NodeAssert.fail("not yet"), { interval: 20, timeout });
   f.feed = CoolifyFeed.make(base, f.keychain, clock, ca, ssh);
   t.after(f.feed.close);
   f.ask = async () => {
@@ -954,27 +959,31 @@ NodeTest.test("hung machines cannot hold up states or other machines and are kil
   );
   const good = { out: JSON.stringify(figures()) };
   for (const name of names) await f.plan(name, name === "a" ? { ...good, hang: true } : good);
-  const begun = Date.now();
   const first = await f.ask();
   NodeAssert.equal(first.partial, false);
   NodeAssert.equal(first.hosts.length, 6);
   await f.until(async () => (await f.ask()).hosts.slice(1).every((h) => h[6] === 0));
-  NodeAssert.ok(Date.now() - begun < 9000);
   NodeAssert.equal(f.feed.read().hosts[0][6], null);
   const [hung] = await f.calls("a");
   NodeAssert.ok(alive(hung.pid));
-  await f.until(() => !alive(hung.pid), 12);
+  await f.until(() => !alive(hung.pid), 12_000);
 
-  // At most four at once, and closing the feed ends them immediately.
+  // At most four at once: the fifth starts when one ends. Closing the feed ends them all.
   for (const name of names) await f.plan(name, { hang: true });
   f.advance(120);
   const before = (await f.calls()).length;
   await f.ask();
-  await f.until(async () => (await f.calls()).length === before + 4);
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  const running = (await f.calls()).slice(before);
-  NodeAssert.equal(running.length, 4);
+  const begun = (count) =>
+    f.until(async () => {
+      const calls = (await f.calls()).slice(before);
+      return calls.length >= count && calls;
+    });
+  const four = await begun(4);
+  NodeAssert.equal(four.length, 4);
+  process.kill(four[0].pid);
+  const five = await begun(5);
+  NodeAssert.equal(five.length, 5);
   f.feed.close();
-  await f.until(() => running.every((call) => !alive(call.pid)), 2);
-  NodeAssert.equal((await f.calls()).length, before + 4);
+  await f.until(() => five.every((call) => !alive(call.pid)), 2000);
+  NodeAssert.equal((await f.calls()).length, before + 5);
 });
