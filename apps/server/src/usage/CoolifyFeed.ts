@@ -5,10 +5,12 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeHttps from "node:https";
 import * as NodePath from "node:path";
 
-import { compact, configuration, observe } from "./CoolifySnapshot.ts";
+import { compact, configuration, observe, sampled, type Target } from "./CoolifySnapshot.ts";
 
 const minute = 60_000;
 const maxFile = 32 * 1024;
+const maxFigures = 32 * 1024;
+const sshAtOnce = 4;
 
 async function readFile(path: string) {
   const file = await NodeFSP.open(
@@ -102,10 +104,77 @@ function get(url: URL, token: string, signal: AbortSignal, ca?: string) {
   });
 }
 
+// Nothing comes from the account's ssh configuration, agent or known hosts. There is no prompt,
+// forwarding, terminal or remote command. The server decides the one command this key runs.
+export const sshArguments = (target: Target) => [
+  "-F",
+  "none",
+  "-T",
+  "-a",
+  "-x",
+  "-p",
+  String(target.port),
+  ...[
+    "BatchMode=yes",
+    "ConnectTimeout=5",
+    "ClearAllForwardings=yes",
+    "IdentitiesOnly=yes",
+    "IdentityAgent=none",
+    "IdentityFile=" + target.key,
+    "PreferredAuthentications=publickey",
+    "StrictHostKeyChecking=yes",
+    "GlobalKnownHostsFile=/dev/null",
+    "UserKnownHostsFile=" + target.knownHosts,
+    "UpdateHostKeys=no",
+  ].flatMap((option) => ["-o", option]),
+  "--",
+  target.destination,
+];
+
+// stderr can name hosts, accounts and paths, so this process never receives it.
+function figures(program: string, target: Target, signal: AbortSignal) {
+  return new Promise<unknown>((resolve) => {
+    const child = NodeChildProcess.spawn(program, sshArguments(target), {
+      env: {},
+      stdio: ["ignore", "pipe", "ignore"],
+      signal,
+      killSignal: "SIGKILL",
+    });
+    const chunks: Buffer[] = [];
+    let size = 0;
+    child.on("error", () => resolve(undefined));
+    child.stdout.on("error", () => resolve(undefined));
+    child.stdout.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size <= maxFigures) {
+        chunks.push(chunk);
+        return;
+      }
+      child.kill("SIGKILL");
+      child.stdout.destroy();
+      resolve(undefined);
+    });
+    child.on("close", (code) => {
+      try {
+        const text = new TextDecoder("utf8", { fatal: true }).decode(Buffer.concat(chunks));
+        resolve(code === 0 && size <= maxFigures ? JSON.parse(text) : undefined);
+      } catch {
+        resolve(undefined);
+      }
+    });
+  });
+}
+
 type Config = NonNullable<ReturnType<typeof configuration>>;
 type Observations = Map<string, NonNullable<ReturnType<typeof observe>>>;
 
-export function make(baseDir: string, keychain = password, clock = Date.now, ca?: string) {
+export function make(
+  baseDir: string,
+  keychain = password,
+  clock = Date.now,
+  ca?: string,
+  ssh = "/usr/bin/ssh",
+) {
   const path = NodePath.join(baseDir, "usage-feed-coolify.json");
   const next = new Map<string, number>();
   let active: ReturnType<typeof start> | undefined;
@@ -166,6 +235,44 @@ export function make(baseDir: string, keychain = password, clock = Date.now, ca?
       };
       return { data, poll };
     });
+    const readings = config.instances.flatMap((instance) =>
+      instance.machines.flatMap((machine) => {
+        const target = machine.figures;
+        if (!target) return [];
+        const place = target.destination + ":" + target.port;
+        let failures = 0;
+        const due = () => (next.get(place) ?? 0) <= clock();
+        const read = async () => {
+          next.set(place, clock() + minute);
+          const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
+          const raw = await figures(ssh, target, signal).catch(() => undefined);
+          const sample = sampled(raw, Math.floor(clock() / 1000));
+          // A failure keeps the last sample, which continues to age.
+          if (sample) machine.sample = sample;
+          failures = sample ? 0 : Math.min(failures + 1, 4);
+          if (failures) next.set(place, clock() + minute * 2 ** failures);
+        };
+        return [{ due, read }];
+      }),
+    );
+    let sampling: Promise<unknown> | undefined;
+    // Runs beside the states. Nothing waits for it, and the next tick picks up its samples.
+    const sample = () => {
+      const due = readings.filter((reading) => reading.due());
+      if (sampling || !due.length) return;
+      sampling = Promise.all(
+        Array.from({ length: sshAtOnce }, async () => {
+          for (let reading = due.shift(); reading; reading = due.shift()) {
+            if (controller.signal.aborted) return;
+            await reading.read();
+          }
+        }),
+      )
+        .catch(() => undefined)
+        .finally(() => {
+          sampling = undefined;
+        });
+    };
     const data = instances.map((i) => i.data);
     let cached: ReturnType<typeof compact> | undefined;
     let polling: Promise<void> | undefined;
@@ -173,6 +280,7 @@ export function make(baseDir: string, keychain = password, clock = Date.now, ca?
       file,
       controller,
       poll: () => {
+        sample();
         polling ??= Promise.all(instances.map((i) => i.poll()))
           .then(() => {
             if (!controller.signal.aborted && data.some((d) => d.size))

@@ -7,14 +7,41 @@ const name = (value: unknown): value is string =>
   typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9 _-]*$/.test(value);
 const label = (value: unknown): value is string => name(value) && value.length <= 24;
 
+export type Target = { destination: string; port: number; key: string; knownHosts: string };
 type Machine = {
   label: string;
   ids: string[];
   labels: Map<string, string>;
   stopped: Set<string>;
   inventory: Map<string, { ordinal: number; label: string }>;
+  figures: Target | undefined;
+  sample?: Sample;
 };
 type Instance = { origin: string; account: string; machines: Machine[] };
+
+// These values become ssh arguments. The leading letter, the absolute paths and the missing
+// spaces, quotes, "%" and "$" leave nothing that ssh could read as an option or expand.
+const destination = (value: unknown): value is string =>
+  typeof value === "string" &&
+  /^[A-Za-z_][A-Za-z0-9_-]{0,31}@[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/.test(value);
+const path = (value: unknown): value is string =>
+  typeof value === "string" && value.length <= 512 && /^(?:\/[A-Za-z0-9._-]+)+$/.test(value);
+
+function target(input: unknown): Target | undefined {
+  if (!record(input)) return;
+  const { destination: to, port = 22, key, knownHosts } = input;
+  if (
+    !destination(to) ||
+    typeof port !== "number" ||
+    !Number.isInteger(port) ||
+    port < 1 ||
+    port > 65535 ||
+    !path(key) ||
+    !path(knownHosts)
+  )
+    return;
+  return { destination: to, port, key, knownHosts };
+}
 
 export function configuration(input: unknown) {
   if (
@@ -27,6 +54,7 @@ export function configuration(input: unknown) {
   )
     return;
   const names = new Set<string>();
+  const destinations = new Set<string>();
   const instances: Instance[] = [];
   for (const item of input.instances) {
     if (
@@ -77,7 +105,13 @@ export function configuration(input: unknown) {
           stopped.add(key);
         }
       }
-      machines.push({ label: m.label, ids, labels, stopped, inventory: new Map() });
+      const figures = m.figures === undefined ? undefined : target(m.figures);
+      if (m.figures !== undefined) {
+        const place = figures && figures.destination + ":" + figures.port;
+        if (!place || destinations.has(place)) return;
+        destinations.add(place);
+      }
+      machines.push({ label: m.label, ids, labels, stopped, inventory: new Map(), figures });
     }
     instances.push({ origin: item.origin, account: item.account, machines });
   }
@@ -220,8 +254,62 @@ export function observe(
   return { at, state, rows, partial: partial || state === "?" };
 }
 
-type Host = [string, State, number | null, null, null, null, null, number];
-type Resource = [number, string, string, State, null, null];
+type Figure = number | null;
+type Sample = {
+  at: number;
+  cpu: Figure;
+  mem: Figure;
+  disk: Figure;
+  apps: Map<string, { cpu: Figure; mem: Figure }>;
+};
+const hour = 3600;
+const maxMemory = 131_070;
+const figure = (value: unknown, max: number): value is Figure =>
+  value === null || (typeof value === "number" && value >= 0 && value <= max);
+const whole = (value: Figure) => value && Math.round(value);
+// A running app never reads as zero just because its share is small.
+const visible = (value: Figure, scale: number) =>
+  value && Math.max(1, Math.round(value * scale)) / scale;
+
+// The command's whole answer is accepted or dropped. Unknown figures arrive as null.
+export function sampled(raw: unknown, now: number): Sample | undefined {
+  if (
+    !record(raw) ||
+    raw.v !== 1 ||
+    typeof raw.at !== "number" ||
+    !Number.isInteger(raw.at) ||
+    // Clocks on two machines differ by a few seconds. Anything further ahead is wrong.
+    raw.at > now + 5 ||
+    raw.at < now - hour ||
+    !figure(raw.cpu, 100) ||
+    !figure(raw.mem, 100) ||
+    !figure(raw.disk, 100) ||
+    !Array.isArray(raw.apps)
+  )
+    return;
+  const apps: Sample["apps"] = new Map();
+  for (const app of raw.apps) {
+    if (
+      !record(app) ||
+      !id(app.id) ||
+      apps.has(app.id) ||
+      !figure(app.cpu, 100) ||
+      !figure(app.mem_mb, maxMemory)
+    )
+      return;
+    apps.set(app.id, { cpu: visible(app.cpu, 10), mem: visible(app.mem_mb, 1) });
+  }
+  return {
+    at: Math.min(raw.at, now),
+    cpu: whole(raw.cpu),
+    mem: whole(raw.mem),
+    disk: whole(raw.disk),
+    apps,
+  };
+}
+
+type Host = [string, State, number | null, Figure, Figure, Figure, number | null, number];
+type Resource = [number, string, string, State, Figure, Figure];
 
 export function compact(
   now: number,
@@ -236,6 +324,9 @@ export function compact(
       let state: State = "ok";
       let incomplete = false;
       let age: number | null = null;
+      // Missing figures are normal. They never make the states partial.
+      const latest = machine.sample;
+      const sample = latest && latest.at <= now && now - latest.at <= hour ? latest : undefined;
       const merged = new Map<string, Row>();
       for (const key of machine.ids) {
         const entry = observations[index]?.get(key);
@@ -271,17 +362,25 @@ export function compact(
         if (machine.inventory.has(key) || machine.inventory.size < 512)
           machine.inventory.set(key, { ordinal, label: display });
         else incomplete = true;
-        resources.push([hosts.length, kind, display, row.state, null, null]);
+        const use = sample?.apps.get(key.slice(2));
+        resources.push([
+          hosts.length,
+          kind,
+          display,
+          row.state,
+          use?.cpu ?? null,
+          use?.mem ?? null,
+        ]);
       }
       if (incomplete) partial = true;
       hosts.push([
         machine.label,
         incomplete ? worst(state, "?") : state,
         age,
-        null,
-        null,
-        null,
-        null,
+        sample?.cpu ?? null,
+        sample?.mem ?? null,
+        sample?.disk ?? null,
+        sample ? now - sample.at : null,
         index,
       ]);
     }

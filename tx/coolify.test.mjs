@@ -9,7 +9,12 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTls from "node:tls";
 
-import { compact, configuration, observe } from "../apps/server/src/usage/CoolifySnapshot.ts";
+import {
+  compact,
+  configuration,
+  observe,
+  sampled,
+} from "../apps/server/src/usage/CoolifySnapshot.ts";
 import * as CoolifyFeed from "../apps/server/src/usage/CoolifyFeed.ts";
 import * as Lan from "../apps/server/src/usage/UsageFeedLan.ts";
 
@@ -277,12 +282,195 @@ NodeTest.test("ten hosts and 120 full labels fit, late failures displace less se
   const bytes = Buffer.byteLength(JSON.stringify(result));
   t.diagnostic("Full fixture, compact JSON bytes = " + bytes);
   NodeAssert.ok(bytes <= 8192);
+  const extreme = structuredClone(result);
+  for (const h of extreme.hosts) h.splice(1, 6, "down", 9999999999, 100, 100, 100, 3600);
+  for (const r of extreme.resources) r.splice(3, 3, "unhealthy", 99.9, 131070);
+  const most = Buffer.byteLength(JSON.stringify(extreme));
+  t.diagnostic("Longest states, ages and figures, bytes = " + most);
+  NodeAssert.ok(most <= 8192);
   records[9].resources.push(app("last", "exited"));
   const overflow = convert(instances, ...records);
   NodeAssert.equal(overflow.partial, true);
   NodeAssert.equal(overflow.hosts[0][1], "?");
   NodeAssert.equal(overflow.resources.length, 120);
   NodeAssert.deepEqual(overflow.resources[0].slice(0, 4), [9, "a", "App 1", "down"]);
+});
+
+const place = (name) => ({
+  destination: "figures@" + name + ".invalid",
+  port: 2222,
+  key: "/invented/" + marker,
+  knownHosts: "/invented/known_hosts",
+});
+const figures = (fields) => ({
+  v: 1,
+  at: now,
+  cpu: 12.4,
+  mem: 79.6,
+  disk: 90,
+  apps: [],
+  ...fields,
+});
+
+NodeTest.test("figures join on the exact uuid, once, and their absence is normal", () => {
+  const instances = setup(
+    { ...machine, ids: ["one", "two"] },
+    { label: "Green", ids: ["other"] },
+    { label: "Red", ids: ["last"] },
+  );
+  const [blue, green] = instances[0].machines;
+  blue.sample = sampled(
+    figures({
+      at: now - 7,
+      apps: [
+        { id: "web", cpu: 0.3, mem_mb: 411.6 },
+        { id: "db", cpu: 0.001, mem_mb: 0.2 },
+        { id: "svc", cpu: 0, mem_mb: null },
+        { id: "WEB", cpu: 50, mem_mb: 50 },
+        { id: "elsewhere", cpu: 50, mem_mb: 50 },
+      ],
+    }),
+    now,
+  );
+  green.sample = sampled(figures({ cpu: null, at: now + 5 }), now);
+  const result = convert(
+    instances,
+    server("one", [app("web"), { ...app("db"), type: "standalone-redis" }]),
+    server("two", [app("web"), { ...app("svc"), type: "service" }]),
+    server("other", [app("web")]),
+    server("last", [app("web")]),
+  );
+  NodeAssert.equal(result.partial, false);
+  NodeAssert.deepEqual(
+    result.hosts.map((h) => h.slice(0, 7)),
+    [
+      ["Blue", "ok", 12, 12, 80, 90, 7],
+      ["Green", "ok", 12, null, 80, 90, 0],
+      ["Red", "ok", 12, null, null, null, null],
+    ],
+  );
+  NodeAssert.deepEqual(
+    result.resources.map((r) => [r[0], r[2], ...r.slice(4)]),
+    [
+      [0, "Site", 0.3, 412],
+      [0, "Store", 0.1, 1],
+      [0, "Tools", 0, null],
+      [1, "App 1", null, null],
+      [2, "App 1", null, null],
+    ],
+  );
+  // An old sample keeps its true age, then disappears after an hour.
+  const records = [new Map([["one", observe(server("one", [app("web")], 0), "one", now)]])];
+  for (const [later, age] of [
+    [301, 308],
+    [3593, 3600],
+    [3594, null],
+    [-8, null],
+  ]) {
+    const { hosts, resources } = compact(now + later, instances, records);
+    NodeAssert.equal(hosts[0][6], age);
+    NodeAssert.equal(hosts[0][3], age && 12);
+    NodeAssert.equal(resources.find((r) => r[2] === "Site")[4], age && 0.3);
+  }
+});
+
+NodeTest.test("one wrong field, unit or time drops the whole reading", () => {
+  NodeAssert.ok(sampled(figures({ extra: true }), now));
+  const use = { id: "web", cpu: 1, mem_mb: 1 };
+  for (const fields of [
+    { v: 2 },
+    { v: "1" },
+    ...[now + 6, now - 3601, now + 0.5, 0, -1, 1e15, now * 1000, null, String(now)].map((at) => ({
+      at,
+    })),
+    ...[-0.1, 100.1, "12", true, undefined, [], Infinity, NaN].flatMap((value) => [
+      { cpu: value },
+      { mem: value },
+      { disk: value },
+      { apps: [{ ...use, cpu: value }] },
+    ]),
+    ...[-1, 131071, "1", undefined, Infinity].map((mem_mb) => ({ apps: [{ ...use, mem_mb }] })),
+    ...[null, {}, "web", [null], [[]], [use, use]].map((apps) => ({ apps })),
+    ...["", "../etc", "a b", null, 1, "x".repeat(65)].map((id) => ({ apps: [{ ...use, id }] })),
+  ]) {
+    NodeAssert.equal(sampled(figures(fields), now), undefined, JSON.stringify(fields));
+  }
+  for (const raw of [undefined, null, [], "", 1]) NodeAssert.equal(sampled(raw, now), undefined);
+});
+
+NodeTest.test("no configured value can become an ssh option or widen what ssh may use", () => {
+  const good = place("blue");
+  const parse = (...list) =>
+    configuration(
+      config({
+        ...instance,
+        machines: list.map((f, i) => ({ label: "Host" + i, ids: ["id" + i], figures: f })),
+      }),
+    );
+  NodeAssert.equal(parse({ ...good, port: undefined }).instances[0].machines[0].figures.port, 22);
+  NodeAssert.ok(parse(good, { ...good, port: 2223 }));
+  NodeAssert.equal(parse(good, good), undefined);
+  for (const fields of [
+    ...[
+      "-oProxyCommand=x",
+      "-oProxyCommand=x@node.invalid",
+      "node.invalid",
+      "a@-node",
+      "a@b@c",
+      "a@b c",
+      "a@b\n",
+      "a@b/c",
+      "a@%h",
+      "ssh://a@b",
+      "@b",
+      "a@",
+      null,
+      ["a@b"],
+    ].map((destination) => ({ destination })),
+    ...[0, 65536, 22.5, "22", -1, null].map((port) => ({ port })),
+    ...["key", "~/key", "/a b", "/a%d", "/$HOME/a", '/a"', "/a\n", "/a/", "//a", "", "-i", null]
+      .map((value) => [{ key: value }, { knownHosts: value }])
+      .flat(),
+  ]) {
+    NodeAssert.equal(parse({ ...good, ...fields }), undefined, JSON.stringify(fields));
+  }
+  for (const bad of [null, "figures@node.invalid", []]) NodeAssert.equal(parse(bad), undefined);
+
+  // -G prints what ssh would use and exits without connecting.
+  const args = CoolifyFeed.sshArguments(good);
+  NodeAssert.deepEqual(args.slice(-2), ["--", good.destination]);
+  const out = NodeChildProcess.execFileSync("/usr/bin/ssh", ["-G", ...args], {
+    env: {},
+    encoding: "utf8",
+  });
+  const lines = out.toLowerCase().split("\n");
+  for (const line of [
+    "hostname blue.invalid",
+    "user figures",
+    "port 2222",
+    "batchmode yes",
+    "clearallforwardings yes",
+    "forwardagent no",
+    "forwardx11 no",
+    "identitiesonly yes",
+    "identityagent none",
+    "identityfile " + good.key.toLowerCase(),
+    "preferredauthentications publickey",
+    "stricthostkeychecking true",
+    "updatehostkeys false",
+    "globalknownhostsfile /dev/null",
+    "userknownhostsfile " + good.knownHosts,
+    "requesttty false",
+    "controlmaster false",
+    "permitlocalcommand no",
+  ])
+    NodeAssert.ok(lines.includes(line), line);
+  for (const name of ["identityfile ", "proxycommand ", "proxyjump ", "remotecommand ", "sendenv "])
+    NodeAssert.equal(
+      lines.filter((line) => line.startsWith(name)).length,
+      name === "identityfile " ? 1 : 0,
+      name,
+    );
 });
 
 const host = "127.0.0.1";
@@ -374,7 +562,41 @@ async function fixture(t) {
       return token;
     },
   };
-  f.feed = CoolifyFeed.make(base, f.keychain, clock, ca);
+  // A stand-in for ssh. It logs its call, then follows the plan left for that destination.
+  const ssh = NodePath.join(base, "ssh");
+  await NodeFSP.writeFile(
+    ssh,
+    `#!${process.execPath}
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+const name = args.at(-1).split("@")[1].split(".")[0];
+fs.appendFileSync(__dirname + "/calls", JSON.stringify({ name, args, env: process.env, pid: process.pid }) + "\\n");
+const plan = JSON.parse(fs.readFileSync(__dirname + "/plan-" + name, "utf8"));
+fs.writeSync(2, "${marker} " + args.join(" ") + " ${token}\\n");
+if (plan.out) fs.writeSync(1, plan.out);
+if (plan.flood) for (;;) fs.writeSync(1, "x".repeat(4096));
+if (plan.hang) setInterval(() => {}, 1000);
+else process.exitCode = plan.code ?? 0;
+`,
+    { mode: 0o700 },
+  );
+  f.plan = (name, plan) =>
+    NodeFSP.writeFile(NodePath.join(base, "plan-" + name), JSON.stringify(plan));
+  f.calls = async (name) =>
+    (await NodeFSP.readFile(NodePath.join(base, "calls"), "utf8").catch(() => ""))
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line))
+      .filter((call) => !name || call.name === name);
+  f.until = async (test, seconds = 5) => {
+    for (const end = Date.now() + seconds * 1000; Date.now() < end;) {
+      const value = await test();
+      if (value) return value;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    NodeAssert.fail("timed out");
+  };
+  f.feed = CoolifyFeed.make(base, f.keychain, clock, ca, ssh);
   t.after(f.feed.close);
   f.ask = async () => {
     f.feed.requested();
@@ -604,4 +826,155 @@ NodeTest.test("a failed refresh cannot renew a cached outage without a heartbeat
   const result = await f.ask();
   NodeAssert.deepEqual(result.hosts[0].slice(1, 3), ["down", 3600]);
   NodeAssert.equal(result.resources[0][3], "old");
+});
+
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+NodeTest.test(
+  "figures arrive beside the states, once a minute, only on demand and only where configured",
+  async (t) => {
+    const f = await fixture(t);
+    await f.write(
+      { ...machine, figures: place("blue") },
+      { label: "Green", ids: ["two"], labels: { web: "Other" } },
+    );
+    const answer = (fields) =>
+      f.plan("blue", {
+        out: JSON.stringify(
+          figures({
+            at: Math.floor(f.clock() / 1000),
+            apps: [{ id: "web", cpu: 0.34, mem_mb: 512 }],
+            ...fields,
+          }),
+        ),
+      });
+    await answer();
+    await f.feed.refresh();
+    NodeAssert.equal((await f.calls()).length, 0);
+    const result = await f.until(async () => {
+      const value = await f.ask();
+      return value.hosts[0][6] !== null && value;
+    });
+    NodeAssert.equal(result.partial, false);
+    NodeAssert.deepEqual(result.hosts[0].slice(3, 7), [12, 80, 90, 0]);
+    NodeAssert.deepEqual(result.hosts[1].slice(3, 7), [null, null, null, null]);
+    NodeAssert.deepEqual(
+      result.resources.map((r) => r.slice(2)),
+      [
+        ["Site", "down", 0.3, 512],
+        ["Other", "down", null, null],
+      ],
+    );
+    const [call] = await f.calls();
+    NodeAssert.deepEqual(call.args, CoolifyFeed.sshArguments({ ...place("blue") }));
+    for (const name of ["HOME", "PATH", "SSH_AUTH_SOCK", "USER"])
+      NodeAssert.ok(!(name in call.env), name);
+    f.advance(59);
+    await Promise.all([f.ask(), f.ask()]);
+    NodeAssert.equal((await f.calls()).length, 1);
+    f.advance(1);
+    await answer({ cpu: 55 });
+    await f.until(async () => (await f.ask()).hosts[0][3] === 55);
+    NodeAssert.equal((await f.calls()).length, 2);
+    // Without a reader the figures stop like everything else.
+    f.advance(301);
+    await f.feed.refresh();
+    NodeAssert.equal((await f.calls()).length, 2);
+  },
+);
+
+NodeTest.test(
+  "failed figures leave states alone, age honestly, back off and never repeat what ssh said",
+  async (t) => {
+    const logs = [];
+    for (const stream of [process.stdout, process.stderr]) {
+      const write = stream.write;
+      t.mock.method(stream, "write", function (chunk, ...args) {
+        logs.push(String(chunk));
+        return write.call(this, chunk, ...args);
+      });
+    }
+    const f = await fixture(t);
+    await f.write({ ...machine, figures: place("blue") });
+    const good = () => JSON.stringify(figures({ at: Math.floor(f.clock() / 1000) }));
+    await f.plan("blue", { out: good() });
+    await f.until(async () => (await f.ask()).hosts[0][6] === 0);
+    f.advance(60);
+    let age = 60;
+    for (const [i, plan] of [
+      { code: 255 }, // wrong host key, refused key or no network
+      { out: good(), code: 1 },
+      { out: '{"v":1,"at":' + marker },
+      { out: good() + good() },
+      { flood: true },
+      { out: good().padEnd(32769) },
+      { out: good().replace("12.4", "1234") },
+    ].entries()) {
+      await f.plan("blue", plan);
+      const count = (await f.calls()).length;
+      await f.ask();
+      await f.until(async () => (await f.calls()).length === count + 1);
+      const { pid } = (await f.calls()).at(-1);
+      await f.until(() => !alive(pid));
+      const result = await f.ask();
+      NodeAssert.equal(result.partial, false);
+      NodeAssert.equal(result.hosts[0][1], "ok");
+      NodeAssert.deepEqual(result.hosts[0].slice(3, 7), [12, 80, 90, age]);
+      NodeAssert.ok(!/Private|invalid|invented/.test(JSON.stringify(result)));
+      NodeAssert.ok(!JSON.stringify(result).includes(f.token));
+      const wait = 60 * 2 ** Math.min(i + 1, 4);
+      f.advance(wait - 1);
+      await f.ask();
+      NodeAssert.equal((await f.calls()).length, count + 1);
+      f.advance(1);
+      age += wait;
+      if (age > 3600) break;
+    }
+    NodeAssert.ok(age > 3600);
+    const last = await f.ask();
+    NodeAssert.equal(last.hosts[0][1], "ok");
+    NodeAssert.deepEqual(last.hosts[0].slice(3, 7), [null, null, null, null]);
+    NodeAssert.ok(!/PrivateMarker|invented/.test(logs.join("")));
+    NodeAssert.ok(!logs.join("").includes(f.token));
+  },
+);
+
+NodeTest.test("hung machines cannot hold up states or other machines and are killed", async (t) => {
+  const f = await fixture(t);
+  const names = ["a", "b", "c", "d", "e", "f"];
+  await f.write(
+    ...names.map((name) => ({ label: "Host" + name, ids: ["id" + name], figures: place(name) })),
+  );
+  const good = { out: JSON.stringify(figures()) };
+  for (const name of names) await f.plan(name, name === "a" ? { ...good, hang: true } : good);
+  const begun = Date.now();
+  const first = await f.ask();
+  NodeAssert.equal(first.partial, false);
+  NodeAssert.equal(first.hosts.length, 6);
+  await f.until(async () => (await f.ask()).hosts.slice(1).every((h) => h[6] === 0));
+  NodeAssert.ok(Date.now() - begun < 9000);
+  NodeAssert.equal(f.feed.read().hosts[0][6], null);
+  const [hung] = await f.calls("a");
+  NodeAssert.ok(alive(hung.pid));
+  await f.until(() => !alive(hung.pid), 12);
+
+  // At most four at once, and closing the feed ends them immediately.
+  for (const name of names) await f.plan(name, { hang: true });
+  f.advance(120);
+  const before = (await f.calls()).length;
+  await f.ask();
+  await f.until(async () => (await f.calls()).length === before + 4);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const running = (await f.calls()).slice(before);
+  NodeAssert.equal(running.length, 4);
+  f.feed.close();
+  await f.until(() => running.every((call) => !alive(call.pid)), 2);
+  NodeAssert.equal((await f.calls()).length, before + 4);
 });
