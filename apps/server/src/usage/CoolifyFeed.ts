@@ -229,7 +229,10 @@ export function make(
         if (reply.status === 401 || reply.status === 403) denied.add(origin);
         for (const id of denied.has(origin) ? ids : ids.slice(completed)) {
           const old = data.get(id);
-          if (old) old.partial = true;
+          if (old) {
+            old.partial = true;
+            old.known = false;
+          }
         }
         next.set(origin, clock() + Math.max(minute * 2 ** failures, reply.retry ?? 0));
       };

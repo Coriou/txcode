@@ -131,7 +131,7 @@ NodeTest.test(
     const other = server("two", [app("web", "exited"), app("svc")], 22);
     other.settings.is_reachable = false;
     const full = convert(instances, first, other);
-    NodeAssert.deepEqual(full.hosts[0].slice(0, 3), ["Blue", "down", 22]);
+    NodeAssert.deepEqual(full.hosts[0].slice(0, 3), ["Blue", "down", 12]);
     NodeAssert.deepEqual(
       full.resources.map((r) => r[3]),
       ["down", "ok"],
@@ -387,6 +387,162 @@ NodeTest.test("figures join on the exact uuid, once, and their absence is normal
       ["s", "Site", "ok", 0.3, 412],
     ],
   );
+});
+
+// Two records of one machine, one Sentinel that reports to the first of them only.
+const pair = (fields) => setup({ ...machine, ids: ["one", "two"], ...fields });
+const using = (instances, ids, at = now - 45) => {
+  const apps = ids.map((id) => ({ id, cpu: null, mem_mb: 64 }));
+  instances[0].machines[0].sample = { ...sampled(figures({ apps }), now), at };
+  return instances;
+};
+const states = (result) => Object.fromEntries(result.resources.map((r) => [r[2], r[3]]));
+
+NodeTest.test(
+  "the newest heartbeat ages a machine, its records keep the worst reachability",
+  () => {
+    const fresh = server("one", [app("web")], 60);
+    for (const age of [60, 200, 300, 301, 1320]) {
+      const result = convert(pair(), fresh, server("two", [], age));
+      NodeAssert.deepEqual(result.hosts[0].slice(0, 3), ["Blue", "ok", 60]);
+      NodeAssert.deepEqual(states(result), { Site: "ok" });
+      NodeAssert.equal(result.partial, false);
+      NodeAssert.deepEqual(
+        convert(pair(), server("one", [], age), server("two", [], 60)).hosts[0],
+        [...["Blue", "ok", 60, null, null, null, null, 0]],
+      );
+    }
+    for (const [fields, state] of [
+      [{ is_reachable: false }, "down"],
+      [{ is_usable: false }, "warn"],
+    ]) {
+      const other = server("two", [], 1320);
+      Object.assign(other.settings, fields);
+      NodeAssert.deepEqual(convert(pair(), fresh, other).hosts[0].slice(1, 3), [state, 60]);
+    }
+  },
+);
+
+NodeTest.test("on a stale record only memory in use now proves that an app runs", () => {
+  const statuses = {
+    ok: "running:healthy",
+    sick: "running:unhealthy",
+    gone: "exited",
+    off: "exited",
+    wait: "starting:unknown",
+    odd: "running:healthy:excluded",
+    half: "degraded:unhealthy",
+    held: "paused",
+  };
+  const ids = Object.keys(statuses);
+  const labels = Object.fromEntries(ids.map((id) => [id, id]));
+  const rows = ids.map((id) => app(id, statuses[id]));
+  const records = [server("one", [], 60), server("two", rows, 1320)];
+  const make = () => pair({ labels, stopped: ["off"] });
+  const unproven = {
+    ...{ ok: "old", sick: "old", gone: "down", off: "off" },
+    ...{ wait: "old", odd: "old", half: "old", held: "old" },
+  };
+  const proven = {
+    ...{ ok: "run", sick: "run", gone: "run", off: "run" },
+    // Paused and degraded apps use memory too, so it does not show that they run.
+    ...{ wait: "run", odd: "run", half: "old", held: "old" },
+  };
+  for (const [at, expected] of [
+    [now - 45, proven],
+    [now - 300, proven],
+    [now - 301, unproven],
+    [now + 1, unproven],
+  ]) {
+    const result = convert(using(make(), ids, at), ...records);
+    NodeAssert.deepEqual(states(result), expected);
+    // The machine is alive either way. Only what is shown old makes the snapshot partial.
+    NodeAssert.deepEqual(result.hosts[0].slice(1, 3), ["ok", 60]);
+    NodeAssert.equal(result.partial, true);
+  }
+  NodeAssert.deepEqual(states(convert(make(), ...records)), unproven);
+  // Another uuid, unknown memory and no memory prove nothing.
+  for (const apps of [
+    [{ id: "OK", cpu: 1, mem_mb: 1 }],
+    [{ id: "ok", cpu: 1, mem_mb: null }],
+    [{ id: "ok", cpu: 0, mem_mb: 0 }],
+  ]) {
+    const instances = make();
+    instances[0].machines[0].sample = sampled(figures({ apps }), now);
+    NodeAssert.deepEqual(states(convert(instances, ...records)), unproven);
+  }
+  // Nothing old or unknown remains, so nothing is partial. A lasting failure is not old.
+  const some = ["ok", "sick", "odd"];
+  const clean = server(
+    "two",
+    [...some, "gone", "off"].map((id) => app(id, statuses[id])),
+    1320,
+  );
+  const result = convert(using(make(), some), records[0], clean);
+  NodeAssert.deepEqual(states(result), {
+    ...{ ok: "run", sick: "run", odd: "run" },
+    ...{ gone: "down", off: "off" },
+  });
+  NodeAssert.equal(result.partial, false);
+});
+
+NodeTest.test("figures never overrule a fresh record, nor does a stale copy age it", () => {
+  for (const [status, state] of [
+    ["running:healthy", "ok"],
+    ["running:unhealthy", "unhealthy"],
+    ["degraded", "warn"],
+    ["starting", "wait"],
+    ["exited", "down"],
+    ["bogus", "?"],
+  ]) {
+    for (const copy of [[], [app("web")]]) {
+      const instances = using(pair(), ["web"]);
+      const result = convert(
+        instances,
+        server("one", [app("web", status)], 60),
+        server("two", copy, 1320),
+      );
+      NodeAssert.deepEqual(states(result), { Site: state });
+      NodeAssert.equal(result.partial, state === "?");
+      NodeAssert.equal(result.hosts[0][1], state === "?" ? "?" : "ok");
+    }
+  }
+  // A failure on either record still counts, whatever the figures say.
+  const failed = convert(
+    using(pair(), ["web"]),
+    server("one", [app("web")], 60),
+    server("two", [app("web", "exited")], 1320),
+  );
+  NodeAssert.deepEqual(states(failed), { Site: "down" });
+  const intended = convert(
+    using(pair({ stopped: ["web"] }), ["web"]),
+    server("one", [app("web", "exited")], 60),
+    server("two", [app("web", "exited")], 1320),
+  );
+  NodeAssert.deepEqual(states(intended), { Site: "off" });
+});
+
+NodeTest.test("without a fresh record, a complete read or a second record nothing changes", () => {
+  const stale = (uuid, age) => server(uuid, [app("web")], age);
+  const check = (result, age) => {
+    NodeAssert.deepEqual(result.hosts[0].slice(1, 3), ["old", age]);
+    NodeAssert.deepEqual(states(result), { Site: "old" });
+    NodeAssert.equal(result.partial, true);
+  };
+  check(convert(using(pair(), ["web"]), stale("one", 400), stale("two", 1320)), 1320);
+  check(convert(using(setup(machine), ["web"]), stale("one", 1320)), 1320);
+  check(convert(using(pair(), ["web"]), stale("two", 1320)), 1320);
+  // A record without a heartbeat is not fresh: its time is only that of the read.
+  const silent = { ...server("one"), sentinel_updated_at: null };
+  check(convert(using(pair(), ["web"]), silent, stale("two", 1320)), 1320);
+  // Neither is a stale record whose latest read failed.
+  const late = observe(stale("two", 1320), "two", now);
+  Object.assign(late, { partial: true, known: false });
+  const entries = new Map([
+    ["one", observe(server("one", [], 60), "one", now)],
+    ["two", late],
+  ]);
+  check(compact(now, using(pair(), ["web"]), [entries]), 1320);
 });
 
 NodeTest.test("one wrong field, unit or time drops the whole reading", () => {
@@ -928,6 +1084,34 @@ NodeTest.test(
     NodeAssert.equal((await f.calls()).length, 4);
   },
 );
+
+NodeTest.test("a shared Sentinel leaves its machine current until a read fails", async (t) => {
+  const f = await fixture(t);
+  await f.write({ ...machine, ids: ["one", "two"], figures: place("blue") });
+  const seconds = () => Math.floor(f.clock() / 1000);
+  const age = { one: 60, two: 1320 };
+  const reply = (req, res) => {
+    const uuid = req.url.split("/")[4].split("?")[0];
+    const row = uuid === "two" ? [app("web")] : [];
+    res.end(JSON.stringify(server(uuid, row, age[uuid] + now - seconds())));
+  };
+  f.answer = reply;
+  const apps = [{ id: "web", cpu: null, mem_mb: 512 }];
+  await f.plan("blue", { out: JSON.stringify(figures({ at: seconds() - 45, apps })) });
+  const result = await f.until(async () => {
+    const value = await f.ask();
+    return value.hosts[0][6] === 45 && value;
+  });
+  NodeAssert.deepEqual(result.hosts[0].slice(0, 3), ["Blue", "ok", 60]);
+  NodeAssert.deepEqual(result.resources[0].slice(2), ["Site", "run", null, 512]);
+  NodeAssert.equal(result.partial, false);
+  f.advance(60);
+  f.answer = (req, res) => (req.url.includes("/two?") ? res.writeHead(503).end() : reply(req, res));
+  const failed = await f.ask();
+  NodeAssert.deepEqual(failed.hosts[0].slice(1, 3), ["old", 1380]);
+  NodeAssert.equal(failed.resources[0][3], "old");
+  NodeAssert.equal(failed.partial, true);
+});
 
 NodeTest.test(
   "failed figures leave states alone, age honestly, back off and never repeat what ssh said",

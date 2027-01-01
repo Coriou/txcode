@@ -207,6 +207,8 @@ type Observation = {
   state: State;
   rows: Map<string, Row>;
   partial: boolean;
+  // The last read succeeded and carried a real heartbeat.
+  known: boolean;
 };
 
 // GET /servers/{uuid}?resources=true includes settings, heartbeat and the inventory together.
@@ -238,7 +240,7 @@ export function observe(
     }
     const key = kind + ":" + row.uuid;
     const state = resourceState(row.status);
-    if (rows.has(key) || state === "?") partial = true;
+    if (rows.has(key)) partial = true;
     // Validate the full name before clipping. Discard reflected credentials even if label-safe.
     const display =
       name(row.name) && !(token && row.name.includes(token)) ? row.name.slice(0, 24) : undefined;
@@ -251,9 +253,9 @@ export function observe(
   // Age that failure from the read, even when later polls cannot refresh it.
   if (at === undefined) {
     for (const row of rows.values()) row.state = worst(row.state, "?");
-    return { at: now, state: worst(state, "?"), rows, partial: true };
+    return { at: now, state: worst(state, "?"), rows, partial: true, known: false };
   }
-  return { at, state, rows, partial: partial || state === "?" };
+  return { at, state, rows, partial: partial || state === "?", known: true };
 }
 
 type Figure = number | null;
@@ -332,20 +334,54 @@ export function compact(
       const latest = machine.sample;
       const sample = latest && latest.at <= now && now - latest.at <= hour ? latest : undefined;
       const merged = new Map<string, Row>();
-      for (const key of machine.ids) {
+      const records = machine.ids.map((key) => {
         const entry = observations[index]?.get(key);
+        return { entry, seconds: entry && entry.at <= now ? now - entry.at : null };
+      });
+      // Records of one machine can share a Sentinel that reports to only one of them. When all
+      // were read, the newest heartbeat proves the machine alive and a stale one ages only its apps.
+      const newest = Math.min(...records.map((r) => r.seconds ?? Infinity));
+      const alive =
+        records.length > 1 &&
+        newest <= 300 &&
+        records.every((r) => r.entry?.known && r.seconds !== null);
+      const live = new Set(
+        records.flatMap((r) =>
+          r.entry && r.seconds !== null && r.seconds <= 300
+            ? [...r.entry.rows.keys()].map((key) => key.slice(2))
+            : [],
+        ),
+      );
+      for (const { entry, seconds } of records) {
         if (!entry || entry.partial) incomplete = true;
-        const seconds = entry && entry.at <= now ? now - entry.at : null;
-        if (seconds !== null) age = Math.max(seconds, age ?? 0);
+        if (seconds !== null) age = alive ? newest : Math.max(seconds, age ?? 0);
         const freshness = seconds === null ? "?" : seconds > 300 ? "old" : "ok";
-        if (freshness !== "ok") incomplete = true;
-        state = worst(state, worst(entry?.state ?? "?", freshness));
+        const stale = alive && freshness === "old";
+        if (freshness !== "ok" && !stale) incomplete = true;
+        state = worst(state, worst(entry?.state ?? "?", stale ? "ok" : freshness));
         if (!entry) continue;
         for (const [id, row] of entry.rows) {
-          const status =
-            row.state === "down" && machine.stopped.has(id.slice(2))
-              ? "off"
-              : worst(row.state, freshness);
+          const uuid = id.slice(2);
+          let status =
+            row.state === "down" && machine.stopped.has(uuid) ? "off" : worst(row.state, freshness);
+          if (!stale) {
+            if (row.state === "?") incomplete = true;
+          } else if (live.has(uuid)) {
+            // The fresh record speaks for this app. Only a failure known here can add to it.
+            if (status === "old") continue;
+          } else if (
+            sample &&
+            now - sample.at <= 300 &&
+            sample.apps.get(uuid)?.mem &&
+            row.state !== "warn"
+          ) {
+            // Memory in use proves running containers, not health. A paused or degraded app
+            // also uses memory, so that warning becomes old instead.
+            status = "run";
+          } else if (row.state !== "down") {
+            status = "old";
+            partial = true;
+          }
           const previous = merged.get(id);
           if (!previous || severity(status, previous.state) < 0)
             merged.set(id, { state: status, label: row.label });
