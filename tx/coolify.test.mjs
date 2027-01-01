@@ -372,6 +372,17 @@ NodeTest.test("figures join on the exact uuid, once, and their absence is normal
     NodeAssert.equal(hosts[0][3], age && 12);
     NodeAssert.equal(resources.find((r) => r[2] === "Site")[4], age && 0.3);
   }
+  // A row kept only as a reminder of a missing app has no figures, even if its uuid lives on.
+  const moved = convert(instances, server("one", [{ ...app("web"), type: "service" }]));
+  NodeAssert.deepEqual(
+    moved.resources.filter((r) => r[0] === 0).map((r) => [r[1], r[2], r[3], ...r.slice(4)]),
+    [
+      ["a", "Site", "?", null, null],
+      ["d", "Store", "?", null, null],
+      ["s", "Tools", "?", null, null],
+      ["s", "Site", "ok", 0.3, 412],
+    ],
+  );
 });
 
 NodeTest.test("one wrong field, unit or time drops the whole reading", () => {
@@ -410,6 +421,7 @@ NodeTest.test("no configured value can become an ssh option or widen what ssh ma
   NodeAssert.equal(parse({ ...good, port: undefined }).instances[0].machines[0].figures.port, 22);
   NodeAssert.ok(parse(good, { ...good, port: 2223 }));
   NodeAssert.equal(parse(good, good), undefined);
+  NodeAssert.equal(parse(good, { ...good, destination: "figures@BLUE.invalid" }), undefined);
   for (const fields of [
     ...[
       "-oProxyCommand=x",
@@ -948,6 +960,30 @@ NodeTest.test(
     NodeAssert.deepEqual(last.hosts[0].slice(3, 7), [null, null, null, null]);
     NodeAssert.ok(!/PrivateMarker|invented/.test(logs.join("")));
     NodeAssert.ok(!logs.join("").includes(f.token));
+  },
+);
+
+NodeTest.test(
+  "a cancelled reading does not delay the configuration that replaces it",
+  async (t) => {
+    const f = await fixture(t);
+    await f.write({ ...machine, figures: place("blue") });
+    await f.plan("blue", { hang: true });
+    await f.ask();
+    await f.until(async () => (await f.calls()).length === 1);
+    const [{ pid }] = await f.calls();
+    f.advance(5);
+    await f.write({
+      ...machine,
+      label: "Green",
+      figures: { ...place("blue"), key: "/invented/new" },
+    });
+    await f.ask();
+    await f.until(() => !alive(pid));
+    await f.plan("blue", { out: JSON.stringify(figures()) });
+    f.advance(55);
+    await f.until(async () => (await f.ask()).hosts[0][6] === 60);
+    NodeAssert.equal((await f.calls()).length, 2);
   },
 );
 

@@ -40,7 +40,9 @@ function target(input: unknown): Target | undefined {
     !path(knownHosts)
   )
     return;
-  return { destination: to, port, key, knownHosts };
+  // ssh ignores the case of host names. One spelling keeps duplicate destinations visible.
+  const host = to.indexOf("@");
+  return { destination: to.slice(0, host) + to.slice(host).toLowerCase(), port, key, knownHosts };
 }
 
 export function configuration(input: unknown) {
@@ -347,7 +349,8 @@ export function compact(
             merged.set(id, { state: status, label: row.label });
         }
       }
-      // A missing resource keeps its last display label, never its previous health.
+      const present = new Set(merged.keys());
+      // A missing resource keeps its last display label, never its previous health or figures.
       for (const [key, item] of machine.inventory) {
         if (!merged.has(key)) {
           merged.set(key, { state: "?", label: item.label });
@@ -362,7 +365,7 @@ export function compact(
         if (machine.inventory.has(key) || machine.inventory.size < 512)
           machine.inventory.set(key, { ordinal, label: display });
         else incomplete = true;
-        const use = sample?.apps.get(key.slice(2));
+        const use = present.has(key) ? sample?.apps.get(key.slice(2)) : undefined;
         resources.push([
           hosts.length,
           kind,

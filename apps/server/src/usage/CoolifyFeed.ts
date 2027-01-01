@@ -246,6 +246,8 @@ export function make(
           next.set(place, clock() + minute);
           const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
           const raw = await figures(ssh, target, signal).catch(() => undefined);
+          // A cancelled read says nothing about the configuration that replaces this one.
+          if (controller.signal.aborted) return;
           const sample = sampled(raw, Math.floor(clock() / 1000));
           // A failure keeps the last sample, which continues to age.
           if (sample) machine.sample = sample;
