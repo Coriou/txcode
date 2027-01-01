@@ -189,7 +189,7 @@ NodeTest.test("a fresh reply cannot renew an old or impossible heartbeat or hide
     "2027-02-31 00:00:00",
     "1970-01-01 00:00:00",
     "1960-01-01 00:00:00",
-    server("one", [], -1).sentinel_updated_at,
+    server("one", [], -6).sentinel_updated_at,
     "bad",
   ]) {
     const result = read({ ...source, sentinel_updated_at: stamp });
@@ -203,6 +203,9 @@ NodeTest.test("a fresh reply cannot renew an old or impossible heartbeat or hide
     .sentinel_updated_at.slice(0, 19)
     .replace("T", " ");
   NodeAssert.deepEqual(read(source).hosts[0].slice(1, 3), ["ok", 300]);
+  // A few seconds of clock difference are normal and never give a negative age.
+  for (const ahead of [-1, -5])
+    NodeAssert.deepEqual(read(server("one", [], ahead)).hosts[0].slice(1, 3), ["ok", 0]);
 });
 
 NodeTest.test("distinguish startup, unmonitored, unhealthy and exited resources", () => {
@@ -435,7 +438,7 @@ NodeTest.test("on a stale record only memory in use now proves that an app runs"
     sick: "running:unhealthy",
     gone: "exited",
     off: "exited",
-    wait: "starting:unknown",
+    wait: "restarting:unhealthy",
     odd: "running:healthy:excluded",
     half: "degraded:unhealthy",
     held: "paused",
@@ -456,13 +459,13 @@ NodeTest.test("on a stale record only memory in use now proves that an app runs"
     held: "old",
   };
   const proven = {
-    // Unhealthy, paused and degraded apps use memory too, so it does not clear a warning.
+    // Starting, unhealthy, paused and degraded apps use memory too, so it clears none of these.
     ok: "run",
     sick: "old",
     gone: "run",
     off: "run",
-    wait: "run",
-    odd: "run",
+    wait: "old",
+    odd: "old",
     half: "old",
     held: "old",
   };
@@ -490,7 +493,7 @@ NodeTest.test("on a stale record only memory in use now proves that an app runs"
     NodeAssert.deepEqual(states(convert(instances, ...records)), unproven);
   }
   // Nothing old or unknown remains, so nothing is partial. A lasting failure is not old.
-  const some = ["ok", "wait", "odd"];
+  const some = ["ok"];
   const clean = server(
     "two",
     [...some, "gone", "off"].map((id) => app(id, statuses[id])),
@@ -499,8 +502,6 @@ NodeTest.test("on a stale record only memory in use now proves that an app runs"
   const result = convert(using(make(), some), records[0], clean);
   NodeAssert.deepEqual(states(result), {
     ok: "run",
-    wait: "run",
-    odd: "run",
     gone: "down",
     off: "off",
   });

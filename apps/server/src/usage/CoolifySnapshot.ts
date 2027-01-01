@@ -197,8 +197,9 @@ function heartbeat(stamp: unknown, now: number) {
     return;
   const utc = stamp.slice(0, 19).replace(" ", "T");
   const time = Date.parse(utc + "Z");
-  if (time > 0 && time <= now * 1000 && new Date(time).toISOString().slice(0, 19) === utc)
-    return time / 1000;
+  // Clocks on two machines differ by a few seconds, as for the figures.
+  if (time > 0 && time <= (now + 5) * 1000 && new Date(time).toISOString().slice(0, 19) === utc)
+    return Math.min(time / 1000, now);
 }
 
 type Row = { state: State; label: string | undefined };
@@ -374,11 +375,10 @@ export function compact(
             sample &&
             now - sample.at <= 300 &&
             sample.apps.get(uuid)?.mem &&
-            row.state !== "warn" &&
-            row.state !== "unhealthy"
+            ["ok", "run", "down"].includes(row.state)
           ) {
-            // Memory in use proves running containers, not health. An unhealthy, paused or
-            // degraded app also uses memory, so its warning becomes old instead.
+            // Memory in use proves running containers, not health. Starting, unhealthy, paused
+            // and degraded apps also use memory, so any other state becomes old instead.
             status = "run";
           } else if (row.state !== "down") {
             status = "old";
