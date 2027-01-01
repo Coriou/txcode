@@ -325,19 +325,22 @@ NodeTest.test("figures join on the exact uuid, once, and their absence is normal
       apps: [
         { id: "web", cpu: 0.3, mem_mb: 411.6 },
         { id: "db", cpu: 0.001, mem_mb: 0.2 },
-        { id: "svc", cpu: 0, mem_mb: null },
+        { id: "svc", cpu: null, mem_mb: 300 },
         { id: "WEB", cpu: 50, mem_mb: 50 },
         { id: "elsewhere", cpu: 50, mem_mb: 50 },
       ],
     }),
     now,
   );
-  green.sample = sampled(figures({ cpu: null, at: now + 5 }), now);
+  green.sample = sampled(
+    figures({ cpu: null, at: now + 5, apps: [{ id: "web", cpu: 0, mem_mb: null }] }),
+    now,
+  );
   const result = convert(
     instances,
     server("one", [app("web"), { ...app("db"), type: "standalone-redis" }]),
     server("two", [app("web"), { ...app("svc"), type: "service" }]),
-    server("other", [app("web")]),
+    server("other", [app("web"), app("unlisted")]),
     server("last", [app("web")]),
   );
   NodeAssert.equal(result.partial, false);
@@ -354,8 +357,9 @@ NodeTest.test("figures join on the exact uuid, once, and their absence is normal
     [
       [0, "Site", 0.3, 412],
       [0, "Store", 0.1, 1],
-      [0, "Tools", 0, null],
-      [1, "App 1", null, null],
+      [0, "Tools", null, 300],
+      [1, "App 1", 0, null],
+      [1, "App 2", null, null],
       [2, "App 1", null, null],
     ],
   );
@@ -386,12 +390,16 @@ NodeTest.test("figures join on the exact uuid, once, and their absence is normal
 });
 
 NodeTest.test("one wrong field, unit or time drops the whole reading", () => {
-  NodeAssert.ok(sampled(figures({ extra: true }), now));
+  NodeAssert.ok(sampled(figures({ extra: true, at: now - 180 }), now));
+  // Sound but old: the collector stopped. Nothing it says is current.
+  for (const at of [now - 181, now - 3601, 1])
+    NodeAssert.equal(sampled(figures({ at }), now), null);
+  NodeAssert.equal(sampled(figures({ at: now - 181, cpu: 101 }), now), undefined);
   const use = { id: "web", cpu: 1, mem_mb: 1 };
   for (const fields of [
     { v: 2 },
     { v: "1" },
-    ...[now + 6, now - 3601, now + 0.5, 0, -1, 1e15, now * 1000, null, String(now)].map((at) => ({
+    ...[now + 6, now + 0.5, 0, -1, 1e15, now * 1000, null, String(now)].map((at) => ({
       at,
     })),
     ...[-0.1, 100.1, "12", true, undefined, [], Infinity, NaN].flatMap((value) => [
@@ -900,10 +908,24 @@ NodeTest.test(
     await answer({ cpu: 55 });
     await f.until(async () => (await f.ask()).hosts[0][3] === 55);
     NodeAssert.equal((await f.calls()).length, 2);
+    // A stopped collector clears the figures at once, leaves states alone and needs no backoff.
+    f.advance(60);
+    await answer({ at: Math.floor(f.clock() / 1000) - 181 });
+    const stopped = await f.until(async () => {
+      const value = await f.ask();
+      return value.hosts[0][6] === null && value;
+    });
+    NodeAssert.equal(stopped.partial, false);
+    NodeAssert.deepEqual(stopped.hosts[0].slice(3, 7), [null, null, null, null]);
+    NodeAssert.deepEqual(stopped.resources[0].slice(2), ["Site", "down", null, null]);
+    f.advance(60);
+    await answer({ cpu: 21 });
+    await f.until(async () => (await f.ask()).hosts[0][3] === 21);
+    NodeAssert.equal((await f.calls()).length, 4);
     // Without a reader the figures stop like everything else.
     f.advance(301);
     await f.feed.refresh();
-    NodeAssert.equal((await f.calls()).length, 2);
+    NodeAssert.equal((await f.calls()).length, 4);
   },
 );
 

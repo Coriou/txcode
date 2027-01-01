@@ -249,9 +249,9 @@ export function make(
           // A cancelled read says nothing about the configuration that replaces this one.
           if (controller.signal.aborted) return;
           const sample = sampled(raw, Math.floor(clock() / 1000));
-          // A failure keeps the last sample, which continues to age.
-          if (sample) machine.sample = sample;
-          failures = sample ? 0 : Math.min(failures + 1, 4);
+          // A failure keeps the last sample, which continues to age. A stopped collector clears it.
+          if (sample !== undefined) machine.sample = sample ?? undefined;
+          failures = sample === undefined ? Math.min(failures + 1, 4) : 0;
           if (failures) next.set(place, clock() + minute * 2 ** failures);
         };
         return [{ due, read }];

@@ -274,15 +274,16 @@ const visible = (value: Figure, scale: number) =>
   value && Math.max(1, Math.round(value * scale)) / scale;
 
 // The command's whole answer is accepted or dropped. Unknown figures arrive as null.
-export function sampled(raw: unknown, now: number): Sample | undefined {
+// Null means a sound answer whose collector has stopped, so the figures are unknown.
+export function sampled(raw: unknown, now: number): Sample | null | undefined {
   if (
     !record(raw) ||
     raw.v !== 1 ||
     typeof raw.at !== "number" ||
     !Number.isInteger(raw.at) ||
+    raw.at <= 0 ||
     // Clocks on two machines differ by a few seconds. Anything further ahead is wrong.
     raw.at > now + 5 ||
-    raw.at < now - hour ||
     !figure(raw.cpu, 100) ||
     !figure(raw.mem, 100) ||
     !figure(raw.disk, 100) ||
@@ -301,6 +302,7 @@ export function sampled(raw: unknown, now: number): Sample | undefined {
       return;
     apps.set(app.id, { cpu: visible(app.cpu, 10), mem: visible(app.mem_mb, 1) });
   }
+  if (now - raw.at > 180) return null;
   return {
     at: Math.min(raw.at, now),
     cpu: whole(raw.cpu),
