@@ -367,16 +367,18 @@ export function compact(
           if (!stale) {
             if (row.state === "?") incomplete = true;
           } else if (live.has(uuid)) {
-            // The fresh record speaks for this app. Only a failure known here can add to it.
+            // The fresh record speaks for this app. Only a failure or an old warning can add to it.
             if (status === "old") continue;
+            if (row.state !== "down") partial = true;
           } else if (
             sample &&
             now - sample.at <= 300 &&
             sample.apps.get(uuid)?.mem &&
-            row.state !== "warn"
+            row.state !== "warn" &&
+            row.state !== "unhealthy"
           ) {
-            // Memory in use proves running containers, not health. A paused or degraded app
-            // also uses memory, so that warning becomes old instead.
+            // Memory in use proves running containers, not health. An unhealthy, paused or
+            // degraded app also uses memory, so its warning becomes old instead.
             status = "run";
           } else if (row.state !== "down") {
             status = "old";

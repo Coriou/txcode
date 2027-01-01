@@ -409,9 +409,15 @@ NodeTest.test(
       NodeAssert.equal(result.partial, false);
       NodeAssert.deepEqual(
         convert(pair(), server("one", [], age), server("two", [], 60)).hosts[0],
-        [...["Blue", "ok", 60, null, null, null, null, 0]],
+        ["Blue", "ok", 60, null, null, null, null, 0],
       );
     }
+    // At exactly 300 seconds the record is still fresh, and so is what it says about an app.
+    const copies = ["one", "two"].map((id, i) => server(id, [app("web")], i ? 1320 : 300));
+    const edge = convert(pair(), ...copies);
+    NodeAssert.deepEqual(edge.hosts[0].slice(1, 3), ["ok", 300]);
+    NodeAssert.deepEqual(states(edge), { Site: "ok" });
+    NodeAssert.equal(edge.partial, false);
     for (const [fields, state] of [
       [{ is_reachable: false }, "down"],
       [{ is_usable: false }, "warn"],
@@ -440,13 +446,25 @@ NodeTest.test("on a stale record only memory in use now proves that an app runs"
   const records = [server("one", [], 60), server("two", rows, 1320)];
   const make = () => pair({ labels, stopped: ["off"] });
   const unproven = {
-    ...{ ok: "old", sick: "old", gone: "down", off: "off" },
-    ...{ wait: "old", odd: "old", half: "old", held: "old" },
+    ok: "old",
+    sick: "old",
+    gone: "down",
+    off: "off",
+    wait: "old",
+    odd: "old",
+    half: "old",
+    held: "old",
   };
   const proven = {
-    ...{ ok: "run", sick: "run", gone: "run", off: "run" },
-    // Paused and degraded apps use memory too, so it does not show that they run.
-    ...{ wait: "run", odd: "run", half: "old", held: "old" },
+    // Unhealthy, paused and degraded apps use memory too, so it does not clear a warning.
+    ok: "run",
+    sick: "old",
+    gone: "run",
+    off: "run",
+    wait: "run",
+    odd: "run",
+    half: "old",
+    held: "old",
   };
   for (const [at, expected] of [
     [now - 45, proven],
@@ -472,7 +490,7 @@ NodeTest.test("on a stale record only memory in use now proves that an app runs"
     NodeAssert.deepEqual(states(convert(instances, ...records)), unproven);
   }
   // Nothing old or unknown remains, so nothing is partial. A lasting failure is not old.
-  const some = ["ok", "sick", "odd"];
+  const some = ["ok", "wait", "odd"];
   const clean = server(
     "two",
     [...some, "gone", "off"].map((id) => app(id, statuses[id])),
@@ -480,8 +498,11 @@ NodeTest.test("on a stale record only memory in use now proves that an app runs"
   );
   const result = convert(using(make(), some), records[0], clean);
   NodeAssert.deepEqual(states(result), {
-    ...{ ok: "run", sick: "run", odd: "run" },
-    ...{ gone: "down", off: "off" },
+    ok: "run",
+    wait: "run",
+    odd: "run",
+    gone: "down",
+    off: "off",
   });
   NodeAssert.equal(result.partial, false);
 });
@@ -514,6 +535,19 @@ NodeTest.test("figures never overrule a fresh record, nor does a stale copy age 
     server("two", [app("web", "exited")], 1320),
   );
   NodeAssert.deepEqual(states(failed), { Site: "down" });
+  NodeAssert.equal(failed.partial, false);
+  for (const [status, state] of [
+    ["degraded", "warn"],
+    ["running:unhealthy", "unhealthy"],
+  ]) {
+    const warned = convert(
+      using(pair(), ["web"]),
+      server("one", [app("web")], 60),
+      server("two", [app("web", status)], 1320),
+    );
+    NodeAssert.deepEqual(states(warned), { Site: state });
+    NodeAssert.equal(warned.partial, true);
+  }
   const intended = convert(
     using(pair({ stopped: ["web"] }), ["web"]),
     server("one", [app("web", "exited")], 60),
